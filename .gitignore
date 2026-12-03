@@ -1,0 +1,19 @@
+# Entornos y cache de Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Datos locales por computadora (perfiles de Edge, trabajos, subidas, Toy Box personal)
+workspace/
+Impresiones_Listas/
+config.json
+
+# Logs y paquetes temporales
+00000.log
+*.log
+*.gcode
+MiaSlicer_Para_Otra_PC.zip
+.DS_Store
+Thumbs.db

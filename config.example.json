@@ -1,0 +1,25 @@
+{
+  "language": "en",
+  "default_printer": "polaroid",
+  "long_print_warn_hours": 3.0,
+  "polaroid": {
+    "url": "http://192.168.1.44:5000",
+    "api_key": "playsmart"
+  },
+  "snapmaker_u1": {
+    "url": "http://192.168.1.119:7125",
+    "api_key": ""
+  },
+  "polaroid_spool_color": "#FF6B9D",
+  "u1_custom_spools": [
+    "#E72F1D",
+    "#8C9099",
+    "#FFFFFF",
+    "#E65100"
+  ],
+  "watch_folders": [
+    "%USERPROFILE%\\Downloads"
+  ],
+  "orca_exe": "C:\\Program Files\\OrcaSlicer\\orca-slicer.exe",
+  "port": 8420
+}

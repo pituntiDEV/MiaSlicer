@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MiaSlicer — My 3D Toy Workshop</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=8" />
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=8" />
+  <link rel="icon" type="image/png" sizes="512x512" href="/static/icon.png?v=8" />
+  <link rel="manifest" href="/static/manifest.json?v=8" />
+  <link rel="stylesheet" href="/static/styles.css?v=9" />
+</head>
+<body>
+  <!-- Global Drag & Drop Overlay -->
+  <div id="drop-overlay" class="drop-overlay hidden">
+    <div class="drop-overlay-card">
+      <div class="drop-emoji">🎁</div>
+      <h2 data-i18n="dropTitle">Drop your 3D toy right here!</h2>
+      <p data-i18n="dropSub">Works with MakerWorld (.3mf) and .stl files</p>
+    </div>
+  </div>
+
+  <!-- Friendly Header -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">
+        <img src="/static/icon.svg?v=8" alt="MiaSlicer" class="brand-icon-img" />
+      </div>
+      <div>
+        <h1>MiaSlicer</h1>
+        <span class="brand-sub" data-i18n="brandSub">My magical 3D toy workshop</span>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <div id="printer-status-pill" class="status-pill offline" style="cursor:pointer" data-i18n-title="statusPillTitle" title="Click to open Live Printer Monitor">
+        <span class="status-dot"></span>
+        <span id="printer-status-text" data-i18n="statusChecking">Checking printer...</span>
+        <a id="printer-panel-link" class="panel-mini-btn hidden" href="#" target="_blank" rel="noopener" data-i18n="panelBtn">📺 Panel</a>
+      </div>
+
+      <button id="btn-live-monitor" class="btn-live-monitor" data-i18n-title="btnLiveMonitorTitle" title="Watch live print progress, pause, or stop">
+        <span data-i18n="btnLiveMonitor">📺 Live Print</span>
+        <span id="live-btn-badge" class="live-btn-badge hidden">0%</span>
+      </button>
+
+      <button id="btn-toy-box" class="btn-toy-box" data-i18n-title="btnToyBoxTitle" title="Open My Toy Box album & unlockable stickers">
+        <span data-i18n="btnToyBox">🏆 Toy Box</span>
+        <span id="toybox-count-badge" class="toybox-count-pill">0/9</span>
+      </button>
+
+      <!-- Language Toggle (English default + Español) -->
+      <div class="lang-switch" role="group" aria-label="Language">
+        <button id="lang-en" class="lang-btn active" data-lang="en" title="English">EN</button>
+        <button id="lang-es" class="lang-btn" data-lang="es" title="Español">ES</button>
+      </div>
+
+      <button id="btn-parent-settings" class="btn-icon-soft" data-i18n-title="dadBtnTitle" title="Dad's Settings">
+        ⚙️ <span data-i18n="dadBtn">Dad</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main 3-Column Studio -->
+  <main class="studio-grid">
+    <!-- LEFT COLUMN: Pick your toy -->
+    <section class="panel panel-left">
+      <div class="step-header">
+        <span class="step-num">1</span>
+        <h2 data-i18n="step1Title">Pick your toy</h2>
+      </div>
+
+      <button id="btn-latest-download" class="btn-magic-load">
+        <span class="btn-ico">✨</span>
+        <div>
+          <strong data-i18n="btnLatestTitle">Grab my latest download</strong>
+          <small id="latest-file-hint" data-i18n="btnLatestHintDefault">Checks Downloads &amp; Mia's Folder</small>
+        </div>
+      </button>
+
+      <div class="upload-row">
+        <input id="file-input" type="file" accept=".3mf,.stl" hidden />
+        <button id="btn-browse-file" class="btn-soft-action" data-i18n="btnBrowse">
+          📂 Browse file
+        </button>
+        <button id="btn-refresh-recent" class="btn-soft-square" data-i18n-title="btnRefreshTitle" title="Refresh download list">
+          🔄
+        </button>
+      </div>
+
+      <button id="btn-open-keychain" class="btn-keychain-maker">
+        <span class="btn-ico">🪄</span>
+        <div>
+          <strong data-i18n="btnKeychainTitle">Magic 3D Creator Studio</strong>
+          <small data-i18n="btnKeychainSub">Keychains · Draw · Pixel · Cutters · +8!</small>
+        </div>
+      </button>
+
+      <div class="studio-quick-row">
+        <button type="button" class="studio-quick-chip" data-open-studio="keychain">
+          <span>🏷️</span>
+          <small data-i18n="quickKeychain">Keychain</small>
+        </button>
+        <button type="button" class="studio-quick-chip" data-open-studio="doodle">
+          <span>🎨</span>
+          <small data-i18n="quickDoodle">Draw 3D</small>
+        </button>
+        <button type="button" class="studio-quick-chip" data-open-studio="pixel">
+          <span>👾</span>
+          <small data-i18n="quickPixel">Pixel 3D</small>
+        </button>
+        <button type="button" class="studio-quick-chip" data-open-studio="cutter">
+          <span>🍪</span>
+          <small data-i18n="quickCutter">Cutter</small>
+        </button>
+      </div>
+
+      <!-- Multi-piece selector (shown only when a .3mf has multiple pieces/plates) -->
+      <div id="pieces-section" class="pieces-section hidden">
+        <div class="sub-label" data-i18n="piecesHeader">🧩 This file has multiple pieces:</div>
+        <div id="pieces-list" class="pieces-list"></div>
+      </div>
+
+      <div class="recent-header">
+        <span data-i18n="recentHeader">🧸 Your recent toys</span>
+      </div>
+      <div id="recent-list" class="recent-list">
+        <div class="empty-mini" data-i18n="recentLoading">Looking for toys in Downloads...</div>
+      </div>
+    </section>
+
+    <!-- CENTER COLUMN: 3D Stage -->
+    <section class="panel panel-stage">
+      <div class="stage-wrap" id="stage-wrap">
+        <canvas id="viewport-3d"></canvas>
+
+        <!-- Empty welcome screen -->
+        <div id="empty-stage" class="empty-stage">
+          <div class="empty-cube">🦄</div>
+          <h2 data-i18n="emptyTitle">Hi Mia!</h2>
+          <p id="empty-body">Download a toy from <strong>MakerWorld</strong> and click<br /><strong>"✨ Grab my latest download"</strong> or drag it right here.</p>
+        </div>
+
+        <!-- Busy / slicing overlay -->
+        <div id="busy-overlay" class="busy-overlay hidden">
+          <div class="busy-card">
+            <div class="spinner-bounce">🪄</div>
+            <h3 id="busy-title">Opening your toy...</h3>
+            <p id="busy-sub">One second, getting the 3D magic ready...</p>
+          </div>
+        </div>
+
+        <!-- Model badge + MakerWorld photo -->
+        <div id="model-badge" class="model-badge hidden">
+          <img id="makerworld-thumb" class="mw-thumb hidden" alt="MakerWorld Photo" />
+          <div class="model-badge-text">
+            <strong id="model-name">Toy</strong>
+            <span id="model-dims-cm">0 × 0 cm</span>
+          </div>
+        </div>
+
+        <!-- Auto-scale safety notice -->
+        <div id="clamp-banner" class="clamp-banner hidden" data-i18n="clampBanner">
+          ✨ We resized it automatically so it fits perfectly on this printer!
+        </div>
+
+        <!-- Multicolor Detected Banner -->
+        <div id="mc-banner" class="mc-banner hidden">
+          <span id="mc-banner-text">🎨 Multicolor toy detected!</span>
+          <button id="btn-switch-u1-mc" class="btn-mc-switch hidden" data-i18n="mcSwitchU1Btn">
+            🔵 Use Snapmaker U1 for 4 colors!
+          </button>
+        </div>
+
+        <!-- Interactive 3D Paint Bar (Snapmaker U1 4-Color Studio) -->
+        <div id="paint-toolbar" class="paint-toolbar hidden">
+          <div class="paint-row">
+            <div class="paint-tools-group">
+              <button id="pt-move" class="pt-btn" data-pt="move" data-i18n="toolMove">👁️ Move</button>
+              <button id="pt-brush" class="pt-btn active" data-pt="brush" data-i18n="toolBrush">🖍️ Brush</button>
+              <button id="pt-bucket" class="pt-btn" data-pt="bucket" data-i18n="toolBucket">🪣 Bucket</button>
+            </div>
+            <div id="brush-sizes" class="brush-sizes">
+              <span class="brush-preview-wrap" data-i18n-title="brushSizeTitle" title="Slide to make the brush tiny or big">
+                <span id="brush-preview-dot" class="brush-preview-dot"></span>
+              </span>
+              <button id="btn-brush-dec" class="bs-step-btn" type="button" title="-">−</button>
+              <input id="brush-size-slider" type="range" min="0.4" max="16" step="0.2" value="2.5" data-i18n-title="brushSizeTitle" title="Slide to make the brush tiny or big" />
+              <button id="btn-brush-inc" class="bs-step-btn" type="button" title="+">+</button>
+              <span id="brush-size-val" class="brush-size-val">2.5 mm</span>
+            </div>
+            <div id="paint-crayons" class="paint-crayons"></div>
+            <button id="btn-paint-reset" class="pt-btn" data-i18n="btnResetPaint">↩️ Reset</button>
+            <button id="btn-paint-done" class="pt-btn pt-done" data-i18n="btnPaintDone">✅ Done</button>
+          </div>
+          <div id="paint-hint" class="paint-hint" data-i18n="paintHintBrush">
+            Drag on the toy to paint! Right-click to spin.
+          </div>
+        </div>
+
+        <!-- Bottom 3D viewport toolbar -->
+        <div id="stage-tools" class="stage-tools hidden">
+          <div class="color-swatches" id="color-swatches" data-i18n-title="swatchesTitle" title="Pick a fun preview color">
+            <button class="swatch active" data-color="#ff6b9d" style="--sw:#ff6b9d" aria-label="Pink"></button>
+            <button class="swatch" data-color="#2ec4b6" style="--sw:#2ec4b6" aria-label="Turquoise"></button>
+            <button class="swatch" data-color="#9b72f2" style="--sw:#9b72f2" aria-label="Purple"></button>
+            <button class="swatch" data-color="#ffb703" style="--sw:#ffb703" aria-label="Yellow"></button>
+            <button class="swatch" data-color="#4ea8de" style="--sw:#4ea8de" aria-label="Blue"></button>
+            <button class="swatch" data-color="#52b788" style="--sw:#52b788" aria-label="Green"></button>
+            <button class="swatch" data-color="#f8f9fa" style="--sw:#f8f9fa" aria-label="White"></button>
+          </div>
+          <div class="stage-btns">
+            <button id="btn-paint-toggle" class="btn-chip btn-chip-paint" data-i18n="btnPaintMode" data-i18n-title="btnPaintModeTitle" title="Color your toy in 3D for Snapmaker U1">🎨 Paint</button>
+            <button id="btn-rot-z" class="btn-chip" data-i18n="btnRotate" data-i18n-title="btnRotateTitle" title="Turn 90 degrees">🔄 Turn</button>
+            <button id="btn-flip" class="btn-chip" data-i18n="btnFlip" data-i18n-title="btnFlipTitle" title="Lay flat or switch side">🛏️ Flip</button>
+            <button id="btn-reset-cam" class="btn-chip" data-i18n="btnCenter" data-i18n-title="btnCenterTitle" title="Center camera view">🎯 Center</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT COLUMN: Kid-friendly controls + giant Go button -->
+    <section class="panel panel-right">
+      <div class="step-header">
+        <span class="step-num">2</span>
+        <h2 data-i18n="step2Title">Make it yours!</h2>
+      </div>
+
+      <!-- Printer -->
+      <div class="control-block">
+        <label class="block-label" data-i18n="labelPrinter">🖨️ Which printer?</label>
+        <div class="printer-cards">
+          <button class="choice-card active" data-printer="polaroid" id="card-polaroid">
+            <span class="choice-ico">🟡</span>
+            <strong>Polaroid</strong>
+            <small data-i18n="polaroidSub">12 cm · Wi-Fi</small>
+          </button>
+          <button class="choice-card" data-printer="snapmaker_u1" id="card-snapmaker">
+            <span class="choice-ico">🔵</span>
+            <strong>Snapmaker U1</strong>
+            <small data-i18n="snapmakerSub">27 cm · Big</small>
+          </button>
+        </div>
+      </div>
+
+      <!-- Snapmaker U1 4-Color Spools & MakerWorld Color Mapper -->
+      <div id="u1-colors-block" class="control-block u1-colors-block hidden">
+        <label class="block-label" data-i18n="labelU1Colors">🎨 Snapmaker U1 Colors (4 Spools)</label>
+        <div id="u1-spools-row" class="u1-spools-row"></div>
+        <div id="u1-map-section" class="u1-map-section hidden">
+          <div class="u1-map-title" data-i18n="u1MapTitle">Match toy colors → your 4 spools:</div>
+          <div id="u1-map-list" class="u1-map-list"></div>
+        </div>
+        <div id="u1-color-hint" class="u1-color-hint" data-i18n="u1ColorWholeHint">
+          Pick a spool color or click 🎨 Paint to draw!
+        </div>
+      </div>
+
+      <!-- Size -->
+      <div class="control-block">
+        <div class="label-row">
+          <label class="block-label" data-i18n="labelSize">📏 Toy size</label>
+          <span id="scale-readout" class="pill-value">100%</span>
+        </div>
+        <div class="triple-choices">
+          <button class="choice-pill" data-size="small" id="btn-size-small">
+            <span>🐣</span>
+            <strong data-i18n="sizeSmall">Small</strong>
+          </button>
+          <button class="choice-pill active" data-size="normal" id="btn-size-normal">
+            <span>⭐</span>
+            <strong data-i18n="sizeNormal">Normal</strong>
+          </button>
+          <button class="choice-pill" data-size="big" id="btn-size-big">
+            <span>🦖</span>
+            <strong data-i18n="sizeBig">Big</strong>
+          </button>
+        </div>
+        <div class="slider-row">
+          <input id="scale-slider" type="range" min="30" max="200" step="5" value="100" />
+        </div>
+      </div>
+
+      <!-- Toy Multiplier (1 to 4 copies with auto-arrangement) -->
+      <div class="control-block">
+        <div class="label-row">
+          <label class="block-label" data-i18n="labelCopies">✨ How many?</label>
+          <span id="copies-readout" class="pill-value">1 toy</span>
+        </div>
+        <div class="quad-choices">
+          <button class="choice-pill active" data-copies="1" id="btn-copies-1">
+            <strong>×1</strong>
+          </button>
+          <button class="choice-pill" data-copies="2" id="btn-copies-2">
+            <strong>×2</strong>
+          </button>
+          <button class="choice-pill" data-copies="3" id="btn-copies-3">
+            <strong>×3</strong>
+          </button>
+          <button class="choice-pill" data-copies="4" id="btn-copies-4">
+            <strong>×4</strong>
+          </button>
+        </div>
+      </div>
+
+      <!-- Supports -->
+      <div class="control-block">
+        <label class="block-label" data-i18n="labelSupports">🌳 Helper branches (Supports)</label>
+        <div class="double-choices">
+          <button class="choice-card active" data-supports="none" id="btn-sup-none">
+            <span class="choice-ico">🚫</span>
+            <strong data-i18n="supNoneTitle">No branches</strong>
+            <small data-i18n="supNoneSub">Flexi &amp; flat toys</small>
+          </button>
+          <button class="choice-card" data-supports="tree" id="btn-sup-tree">
+            <span class="choice-ico">🌳</span>
+            <strong data-i18n="supTreeTitle">Tree branches</strong>
+            <small data-i18n="supTreeSub">Arms in the air</small>
+          </button>
+        </div>
+      </div>
+
+      <!-- Strength -->
+      <div class="control-block">
+        <label class="block-label" data-i18n="labelStrength">💪 How strong?</label>
+        <div class="triple-choices">
+          <button class="choice-pill" data-strength="fast" id="btn-str-fast">
+            <span>⚡</span>
+            <strong data-i18n="strFast">Fast</strong>
+          </button>
+          <button class="choice-pill active" data-strength="normal" id="btn-str-normal">
+            <span>🎨</span>
+            <strong data-i18n="strNormal">Pretty</strong>
+          </button>
+          <button class="choice-pill" data-strength="strong" id="btn-str-strong">
+            <span>🛡️</span>
+            <strong data-i18n="strStrong">Strong</strong>
+          </button>
+        </div>
+      </div>
+
+      <!-- Giant Go Button -->
+      <button id="btn-slice" class="btn-giant-go" disabled data-i18n="btnSlice">
+        🚀 Prepare My Toy!
+      </button>
+
+      <!-- Ready Celebration Card -->
+      <div id="result-card" class="result-card hidden">
+        <div class="result-top">
+          <span class="result-confetti">🎉</span>
+          <div>
+            <strong data-i18n="resultTitle">Your toy is ready!</strong>
+            <div id="result-filename" class="result-file"></div>
+          </div>
+        </div>
+        <div class="result-stats">
+          <div class="stat-box">
+            <span data-i18n="statTime">⏱️ Time</span>
+            <strong id="res-time">--</strong>
+            <small id="res-eta"></small>
+          </div>
+          <div class="stat-box">
+            <span data-i18n="statPlastic">🧵 Plastic</span>
+            <strong id="res-grams">--</strong>
+            <small id="res-layers"></small>
+          </div>
+        </div>
+        <div id="res-spool-breakdown" class="res-spool-breakdown hidden"></div>
+        <div id="long-print-banner" class="long-print-banner hidden"></div>
+        <div class="result-actions">
+          <button id="btn-send-wifi" class="btn-send-wifi">
+            📡 Send by Wi-Fi
+          </button>
+          <div id="usb-buttons" class="usb-buttons"></div>
+          <button id="btn-open-folder" class="btn-save-folder" data-i18n="btnOpenFolder">
+            📂 Open ready file
+          </button>
+        </div>
+        <div id="send-feedback" class="send-feedback hidden"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- KID SAFETY CHECKLIST MODAL BEFORE WI-FI PRINT -->
+  <div id="safety-modal" class="modal-backdrop hidden">
+    <div class="modal-card safety-card">
+      <div class="safety-emoji">👀✨</div>
+      <h2 data-i18n="safetyTitle">Quick Captain Check!</h2>
+      <p id="safety-desc">
+        Before starting on your <strong>Polaroid PlaySmart</strong>:<br />
+        Is the printer bed <strong>clean and empty</strong> (no old toys left on it)?
+      </p>
+      <div id="safety-long-banner" class="long-print-banner hidden"></div>
+      <div class="safety-actions">
+        <button id="btn-confirm-start" class="btn-confirm-go" data-i18n="safetyConfirmStart">
+          ✅ Yes, it's empty! Start printing
+        </button>
+        <button id="btn-confirm-queue" class="btn-confirm-queue" data-i18n="safetyConfirmQueue">
+          📥 Just send to queue (don't heat yet)
+        </button>
+        <button id="btn-confirm-cancel" class="btn-cancel-soft" data-i18n="safetyCancel">
+          Cancel
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- DAD'S SETTINGS MODAL -->
+  <div id="parent-modal" class="modal-backdrop hidden">
+    <div class="modal-card parent-card">
+      <div class="modal-head">
+        <h2 data-i18n="parentTitle">⚙️ Dad's Settings</h2>
+        <button id="btn-close-parent" class="btn-close-x">✕</button>
+      </div>
+      <div class="form-grid">
+        <div class="form-group">
+          <label data-i18n="cfgPolaroidUrlLabel">Polaroid PlaySmart — Wi-Fi URL (Raspberry Pi Bridge)</label>
+          <input id="cfg-polaroid-url" type="text" placeholder="http://192.168.1.44:5000" />
+        </div>
+        <div class="form-group">
+          <label data-i18n="cfgPolaroidKeyLabel">Polaroid PlaySmart — API Key</label>
+          <input id="cfg-polaroid-key" type="text" placeholder="playsmart" />
+        </div>
+        <div class="form-group">
+          <label data-i18n="cfgU1UrlLabel">Snapmaker U1 — Wi-Fi URL (Moonraker / OctoPrint, optional)</label>
+          <input id="cfg-u1-url" type="text" data-i18n-placeholder="cfgU1UrlPlaceholder" placeholder="e.g. http://192.168.1.50:7125 (leave empty for USB)" />
+        </div>
+        <div class="form-group">
+          <label data-i18n="cfgU1KeyLabel">Snapmaker U1 — API Key (optional)</label>
+          <input id="cfg-u1-key" type="text" placeholder="" />
+        </div>
+        <div class="form-group">
+          <label data-i18n="cfgFoldersLabel">Folders to watch for toys (one per line)</label>
+          <textarea id="cfg-folders" rows="3"></textarea>
+        </div>
+        <div class="form-group">
+          <label data-i18n="cfgWarnHoursLabel">⏰ Friendly long-print heads-up after (hours, 0 = off)</label>
+          <input id="cfg-warn-hours" type="number" min="0" max="48" step="0.5" value="3" />
+        </div>
+      </div>
+      <div class="parent-footer">
+        <button id="btn-discover-wifi" class="btn-soft-action" data-i18n="btnDiscoverWifi">
+          🔍 Auto-find Wi-Fi
+        </button>
+        <button id="btn-open-orca" class="btn-soft-action" data-i18n="btnOpenOrca" data-i18n-title="btnOpenOrcaTitle" title="Opens current toy in full OrcaSlicer">
+          🎨 Open in full OrcaSlicer
+        </button>
+        <button id="btn-save-config" class="btn-confirm-go" data-i18n="btnSaveConfig">
+          💾 Save &amp; test
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LIVE PRINTER MONITOR MODAL (Status + Pause / Resume / Stop) -->
+  <div id="live-modal" class="modal-backdrop hidden">
+    <div class="modal-card live-card">
+      <div class="modal-head">
+        <h2 data-i18n="liveModalTitle">📺 Live Printer Monitor</h2>
+        <button id="btn-close-live" class="btn-close-x">✕</button>
+      </div>
+
+      <!-- Tabs for both printers -->
+      <div class="live-tabs">
+        <button id="live-tab-polaroid" class="live-tab active" data-live-printer="polaroid">
+          <span>🟡 Polaroid PlaySmart</span>
+          <span id="live-tab-badge-polaroid" class="tab-badge offline">Offline</span>
+        </button>
+        <button id="live-tab-snapmaker" class="live-tab" data-live-printer="snapmaker_u1">
+          <span>🔵 Snapmaker U1</span>
+          <span id="live-tab-badge-snapmaker" class="tab-badge offline">Offline</span>
+        </button>
+      </div>
+
+      <!-- Active Printing / Paused View -->
+      <div id="live-active-view" class="live-active-view hidden">
+        <div class="live-hero">
+          <div class="live-thumb-box">
+            <img id="live-thumb-img" class="hidden" alt="Toy preview" />
+            <span id="live-thumb-fallback">🧸</span>
+          </div>
+          <div class="live-hero-info">
+            <div id="live-phase" class="live-phase-pill">Printing...</div>
+            <h3 id="live-file-name">Toy</h3>
+            <div class="live-progress-row">
+              <div class="live-bar-track">
+                <div id="live-progress-fill" class="live-bar-fill" style="width:0%"></div>
+              </div>
+              <strong id="live-percent-big">0%</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="live-stats-grid">
+          <div class="live-stat">
+            <span data-i18n="liveTimeLeft">⏱️ Time left</span>
+            <strong id="live-time-left">--</strong>
+            <small id="live-eta"></small>
+          </div>
+          <div class="live-stat">
+            <span data-i18n="liveLayers">🥞 Layers</span>
+            <strong id="live-layers">--</strong>
+          </div>
+          <div class="live-stat">
+            <span data-i18n="liveNozzle">🔥 Nozzle</span>
+            <strong id="live-nozzle">--</strong>
+          </div>
+          <div class="live-stat">
+            <span data-i18n="liveBed">🛏️ Bed</span>
+            <strong id="live-bed">--</strong>
+          </div>
+        </div>
+
+        <!-- Live Speed Modes (Quiet / Normal / Fast — works on Polaroid & Snapmaker U1) -->
+        <div class="live-speed-row">
+          <span class="live-speed-lbl" data-i18n="liveSpeedLabel">🏎️ Speed:</span>
+          <div class="live-speed-btns">
+            <button class="spd-btn" data-speed="70" data-i18n="speedQuiet">🐢 Quiet 70%</button>
+            <button class="spd-btn active" data-speed="100" data-i18n="speedNormal">⭐ Normal 100%</button>
+            <button class="spd-btn" data-speed="120" data-i18n="speedFast">⚡ Fast 120%</button>
+          </div>
+        </div>
+
+        <div class="live-controls">
+          <button id="btn-job-pause" class="btn-job-pause" data-i18n="btnPausePrint">
+            ⏸️ Pause Print
+          </button>
+          <button id="btn-job-resume" class="btn-job-resume hidden" data-i18n="btnResumePrint">
+            ▶️ Resume Print
+          </button>
+          <button id="btn-job-stop" class="btn-job-stop" data-i18n="btnStopPrint">
+            🛑 Stop Print
+          </button>
+        </div>
+
+        <!-- 2-step accidental-stop protection -->
+        <div id="stop-confirm-box" class="stop-confirm-box hidden">
+          <p data-i18n="stopConfirmPrompt">⚠️ Are you sure you want to stop this toy? Once stopped, it cannot continue!</p>
+          <div class="stop-confirm-btns">
+            <button id="btn-stop-confirm-yes" class="btn-stop-danger" data-i18n="btnStopYes">
+              🛑 Yes, stop print
+            </button>
+            <button id="btn-stop-confirm-no" class="btn-soft-action" data-i18n="btnStopNo">
+              Keep printing
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Idle / Offline View -->
+      <div id="live-idle-view" class="live-idle-view">
+        <div id="live-idle-emoji" class="live-idle-emoji">✨</div>
+        <h3 id="live-idle-title" data-i18n="liveIdleTitle">Printer is ready!</h3>
+        <p id="live-idle-sub" data-i18n="liveIdleSub">Pick a toy and press Prepare My Toy to start printing ✨</p>
+        <div id="live-idle-temps" class="live-idle-temps hidden">
+          <span id="live-idle-nozzle">🔥 --</span>
+          <span id="live-idle-bed">🛏️ --</span>
+        </div>
+      </div>
+
+      <!-- Saved Toys on Printer (1-Click Reprint — Polaroid & Snapmaker U1) -->
+      <div id="live-saved-section" class="live-saved-section">
+        <div class="live-saved-head" data-i18n="savedFilesTitle">🧸 Saved toys on this printer (1-click reprint)</div>
+        <div id="live-saved-list" class="live-saved-list"></div>
+      </div>
+
+      <!-- Inline Reprint Bed-Check Confirm -->
+      <div id="reprint-confirm-box" class="reprint-confirm-box hidden">
+        <p id="reprint-confirm-text"></p>
+        <div class="stop-confirm-btns">
+          <button id="btn-reprint-yes" class="btn-confirm-go" data-i18n="btnReprintConfirm">✅ Yes, print again!</button>
+          <button id="btn-reprint-no" class="btn-soft-action" data-i18n="safetyCancel">Cancel</button>
+        </div>
+      </div>
+
+      <div class="live-footer">
+        <a id="live-web-link" class="btn-soft-action hidden" href="#" target="_blank" rel="noopener" style="text-decoration:none;text-align:center" data-i18n="btnOpenWebPanel">
+          🌐 Open full printer panel
+        </a>
+        <button id="btn-live-refresh" class="btn-soft-action" data-i18n="btnLiveRefresh">
+          🔄 Refresh now
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MAGIC 3D CREATOR STUDIO MODAL (12 Interactive 3D Makers) -->
+  <div id="studio-modal" class="modal-backdrop hidden">
+    <div class="modal-card studio-modal-card">
+      <div class="studio-modal-head">
+        <h2 data-i18n="studioModalTitle">✨ Magic 3D Creator Studio</h2>
+        <div class="studio-head-actions">
+          <button id="btn-studio-sync-u1" type="button" class="btn-sync-u1" data-i18n="studioSyncU1Btn">
+            🎨 Use my Snapmaker U1 spool colors
+          </button>
+          <button id="btn-close-studio" type="button" class="btn-close-x">✕</button>
+        </div>
+      </div>
+
+      <div class="studio-layout">
+        <nav id="studio-nav" class="studio-nav" aria-label="3D Creators"></nav>
+        <div id="studio-panel" class="studio-panel"></div>
+      </div>
+
+      <div class="st-footer">
+        <button id="btn-studio-create" type="button" class="btn-giant-go" data-i18n="studioCreateBtn">
+          ✨ Create in 3D!
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MY TOY BOX & UNLOCKABLE STICKERS MODAL -->
+  <div id="toybox-modal" class="modal-backdrop hidden">
+    <div class="modal-card toybox-card">
+      <div class="modal-head">
+        <h2 data-i18n="tbModalTitle">🏆 My Toy Box &amp; Stickers</h2>
+        <button id="btn-close-toybox" class="btn-close-x">✕</button>
+      </div>
+
+      <div class="tb-section-title" data-i18n="tbBadgesHeader">🏅 My Unlocked Stickers</div>
+      <div id="toybox-badges-grid" class="tb-badges-grid"></div>
+
+      <div class="tb-section-title" data-i18n="tbItemsHeader">🧸 My Created Toys</div>
+      <div id="toybox-items-grid" class="tb-items-grid"></div>
+    </div>
+  </div>
+
+  <!-- Floating Toast -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="/static/app.js?v=9"></script>
+</body>
+</html>

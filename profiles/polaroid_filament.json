@@ -1,0 +1,95 @@
+{
+  "type": "filament",
+  "name": "PLA @Polaroid PlaySmart",
+  "version": "2.0.2.0",
+  "from": "User",
+  "is_custom_defined": "1",
+  "inherits": "",
+  "filament_settings_id": [
+    "PLA @Polaroid PlaySmart"
+  ],
+  "filament_type": [
+    "PLA"
+  ],
+  "filament_vendor": [
+    "Generic"
+  ],
+  "filament_diameter": [
+    "1.75"
+  ],
+  "filament_density": [
+    "1.24"
+  ],
+  "filament_flow_ratio": [
+    "0.98"
+  ],
+  "filament_max_volumetric_speed": [
+    "8"
+  ],
+  "nozzle_temperature_initial_layer": [
+    "205"
+  ],
+  "nozzle_temperature": [
+    "200"
+  ],
+  "nozzle_temperature_range_low": [
+    "190"
+  ],
+  "nozzle_temperature_range_high": [
+    "225"
+  ],
+  "hot_plate_temp_initial_layer": [
+    "55"
+  ],
+  "hot_plate_temp": [
+    "55"
+  ],
+  "textured_plate_temp_initial_layer": [
+    "55"
+  ],
+  "textured_plate_temp": [
+    "55"
+  ],
+  "cool_plate_temp_initial_layer": [
+    "50"
+  ],
+  "cool_plate_temp": [
+    "50"
+  ],
+  "eng_plate_temp_initial_layer": [
+    "55"
+  ],
+  "eng_plate_temp": [
+    "55"
+  ],
+  "supertack_plate_temp_initial_layer": [
+    "50"
+  ],
+  "supertack_plate_temp": [
+    "50"
+  ],
+  "close_fan_the_first_x_layers": [
+    "1"
+  ],
+  "fan_min_speed": [
+    "100"
+  ],
+  "fan_max_speed": [
+    "100"
+  ],
+  "overhang_fan_speed": [
+    "100"
+  ],
+  "slow_down_for_layer_cooling": [
+    "1"
+  ],
+  "slow_down_layer_time": [
+    "6"
+  ],
+  "slow_down_min_speed": [
+    "10"
+  ],
+  "compatible_printers": [
+    "Polaroid PlaySmart 0.4 nozzle"
+  ]
+}

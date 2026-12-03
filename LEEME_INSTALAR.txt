@@ -1,0 +1,55 @@
+=========================================================
+  MiaSlicer — Como instalar en otra laptop (Windows 10/11)
+=========================================================
+
+PASO 1: Copia y descomprime la carpeta
+--------------------------------------
+1. Copia el archivo "MiaSlicer_Para_Otra_PC.zip" a la otra laptop
+   (por memoria USB, Google Drive, WhatsApp, etc.).
+2. Haz clic derecho sobre el .zip -> "Extraer todo..."
+   (por ejemplo en Documentos o en el Escritorio).
+   IMPORTANTE: No ejecutes los archivos desde adentro del .zip;
+   primero extraelo a una carpeta normal.
+
+PASO 2: Ejecuta el instalador (solo la primera vez)
+---------------------------------------------------
+1. Abre la carpeta extraida "MiaSlicer".
+2. Haz doble clic en:
+
+      Instalar_MiaSlicer.bat
+
+3. El instalador hara todo automaticamente (requiere Internet):
+   - Instala Python 3.12 (si la laptop no lo tiene)
+   - Crea un entorno local (.venv) e instala las 4 librerias:
+       uvicorn, httpx, numpy, pillow
+   - Instala OrcaSlicer (el motor que prepara los juguetes 3D)
+   - Crea el acceso directo "MiaSlicer" en el Escritorio
+
+   (Si Windows muestra una ventana de permiso al instalar Python
+   u OrcaSlicer, dale "Si / Permitir".)
+
+PASO 3: Usar MiaSlicer
+----------------------
+- Haz doble clic en el icono "MiaSlicer" del Escritorio
+  (o en "Iniciar_MiaSlicer.bat" dentro de la carpeta).
+- Asegurate de que la otra laptop este conectada al mismo Wi-Fi
+  de casa para enviar juguetes a la Polaroid y la Snapmaker U1.
+
+---------------------------------------------------------
+SI ALGO NO SE INSTALO AUTOMATICAMENTE (Instalacion manual)
+---------------------------------------------------------
+Si la otra laptop no tiene "winget" o falla la instalacion automatica:
+
+1. Instala Python 3.12 (o 3.11 / 3.13):
+   https://www.python.org/downloads/windows/
+   ** MUY IMPORTANTE: en la primera pantalla del instalador de Python,
+      marca la casilla "Add python.exe to PATH". **
+
+2. Instala OrcaSlicer (Windows):
+   https://github.com/OrcaSlicer/OrcaSlicer/releases
+   (Descarga el archivo "OrcaSlicer_Windows_Installer_...exe" e instalalo.
+    No necesitas abrir ni configurar OrcaSlicer despues.)
+
+3. Vuelve a hacer doble clic en:
+      Instalar_MiaSlicer.bat
+   para instalar las 4 librerias de Python y crear el acceso directo.

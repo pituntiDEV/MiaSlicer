@@ -1,0 +1,136 @@
+{
+  "type": "machine",
+  "name": "Polaroid PlaySmart 0.4 nozzle",
+  "version": "2.0.2.0",
+  "from": "User",
+  "is_custom_defined": "1",
+  "inherits": "",
+  "printer_settings_id": "Polaroid PlaySmart 0.4 nozzle",
+  "printer_technology": "FFF",
+  "printer_model": "Polaroid PlaySmart",
+  "printer_variant": "0.4",
+  "gcode_flavor": "marlin",
+  "host_type": "octoprint",
+  "print_host": "http://192.168.1.44:5000",
+  "printhost_apikey": "playsmart",
+  "nozzle_diameter": [
+    "0.4"
+  ],
+  "printable_area": [
+    "0x0",
+    "120x0",
+    "120x120",
+    "0x120"
+  ],
+  "printable_height": "120",
+  "extruder_type": [
+    "Bowden"
+  ],
+  "extruder_colour": [
+    "#FCE94F"
+  ],
+  "extruder_offset": [
+    "0x0"
+  ],
+  "use_relative_e_distances": "0",
+  "single_extruder_multi_material": "0",
+  "auxiliary_fan": "0",
+  "default_print_profile": "0.20mm Standard @Polaroid PlaySmart",
+  "default_filament_profile": [
+    "PLA @Polaroid PlaySmart"
+  ],
+  "max_layer_height": [
+    "0.3"
+  ],
+  "min_layer_height": [
+    "0.06"
+  ],
+  "retraction_length": [
+    "3.8"
+  ],
+  "retraction_speed": [
+    "28"
+  ],
+  "deretraction_speed": [
+    "25"
+  ],
+  "retraction_minimum_travel": [
+    "1.5"
+  ],
+  "retract_before_wipe": [
+    "70%"
+  ],
+  "retract_when_changing_layer": [
+    "1"
+  ],
+  "wipe": [
+    "1"
+  ],
+  "z_hop": [
+    "0.2"
+  ],
+  "machine_max_speed_x": [
+    "150",
+    "150"
+  ],
+  "machine_max_speed_y": [
+    "150",
+    "150"
+  ],
+  "machine_max_speed_z": [
+    "5",
+    "5"
+  ],
+  "machine_max_speed_e": [
+    "30",
+    "30"
+  ],
+  "machine_max_acceleration_x": [
+    "1500",
+    "1500"
+  ],
+  "machine_max_acceleration_y": [
+    "1500",
+    "1500"
+  ],
+  "machine_max_acceleration_z": [
+    "100",
+    "100"
+  ],
+  "machine_max_acceleration_e": [
+    "10000",
+    "10000"
+  ],
+  "machine_max_acceleration_extruding": [
+    "1500",
+    "1500"
+  ],
+  "machine_max_acceleration_retracting": [
+    "2000",
+    "2000"
+  ],
+  "machine_max_jerk_x": [
+    "10",
+    "10"
+  ],
+  "machine_max_jerk_y": [
+    "10",
+    "10"
+  ],
+  "machine_max_jerk_z": [
+    "0.3",
+    "0.3"
+  ],
+  "machine_max_jerk_e": [
+    "5",
+    "5"
+  ],
+  "extruder_clearance_radius": "45",
+  "extruder_clearance_height_to_rod": "25",
+  "extruder_clearance_height_to_lid": "90",
+  "machine_start_gcode": "G90 ; Coordenadas absolutas\nM82 ; Extrusor en modo absoluto\nM107 ; Apagar ventilador de capa\nM140 S[first_layer_bed_temperature] ; Iniciar calentamiento de cama\nM104 S[first_layer_temperature] ; Iniciar calentamiento de boquilla\nG28 ; Home en X, Y, Z\nM190 S[first_layer_bed_temperature] ; Esperar temperatura de cama\nM109 S[first_layer_temperature] ; Esperar temperatura de boquilla\nG92 E0\nG1 F3000\nG1 X1 Y117 Z0.2 F3600 ; Posicion inicial esquina trasera izquierda\nG1 Y19 E10 F1200 ; Linea de purga oficial Polaroid PlaySmart\nG1 Z1.0 F1800 ; Subir ligeramente\nG92 E0 ; Reiniciar extrusor",
+  "machine_end_gcode": "M400 ; Esperar a terminar movimientos\nM107 ; Apagar ventilador de capa\nG90 ; Coordenadas absolutas\nG92 E0\nG1 E-2.0 F1500 ; Retraer filamento para evitar goteo\nG1 X1 Y117 F3600 ; Aparcar cabezal al fondo\nG1 Z118 F300 ; Bajar cama completamente hasta abajo\nM104 S0 ; Apagar boquilla\nM140 S0 ; Apagar cama caliente\nM84 ; Desactivar motores",
+  "before_layer_change_gcode": ";BEFORE_LAYER_CHANGE\n;[layer_z]\n",
+  "layer_change_gcode": ";AFTER_LAYER_CHANGE\n;[layer_z]",
+  "machine_pause_gcode": "M600"
+}
