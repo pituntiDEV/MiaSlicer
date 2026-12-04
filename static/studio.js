@@ -492,8 +492,9 @@ export function createStudioController(ctx) {
 
     renderNav();
     renderActivePanel();
+    panelEl.scrollTop = 0;
     const activeBtn = navEl.querySelector(".studio-nav-btn.active");
-    if (activeBtn) activeBtn.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (activeBtn) activeBtn.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
     showToast(t("toastSurprise"), 2600);
   }
 
@@ -514,6 +515,9 @@ export function createStudioController(ctx) {
         st.activeTab = tab.id;
         renderNav();
         renderActivePanel();
+        panelEl.scrollTop = 0;
+        const activeBtn = navEl.querySelector(".studio-nav-btn.active");
+        if (activeBtn) activeBtn.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
       });
       navEl.appendChild(btn);
     }
@@ -934,6 +938,8 @@ export function createStudioController(ctx) {
           for (let c = 0; c < N; c++) {
             const cell = document.createElement("div");
             cell.className = "st-pixel-cell";
+            cell.dataset.r = String(r);
+            cell.dataset.c = String(c);
             const v = st.pixelGrid[r][c] || 0;
             cell.style.backgroundColor = v > 0 ? st.pixelPalette[v - 1] : "#ffffff";
             cell.addEventListener("pointerdown", (ev) => {
@@ -950,6 +956,17 @@ export function createStudioController(ctx) {
           }
         }
       }
+      board.addEventListener("pointermove", (ev) => {
+        if (!pixelIsPainting) return;
+        const hit = document.elementFromPoint(ev.clientX, ev.clientY);
+        if (hit && hit.classList && hit.classList.contains("st-pixel-cell")) {
+          const rr = Number(hit.dataset.r);
+          const cc = Number(hit.dataset.c);
+          if (!Number.isNaN(rr) && !Number.isNaN(cc)) {
+            paintCell(hit, rr, cc, paintVal);
+          }
+        }
+      });
       buildBoard();
 
       panelEl.querySelector("#st-px-title").addEventListener("input", (e) => (st.pixelTitle = e.target.value));
@@ -1887,7 +1904,12 @@ export function createStudioController(ctx) {
     }
     renderNav();
     renderActivePanel();
+    panelEl.scrollTop = 0;
     modal.classList.remove("hidden");
+    requestAnimationFrame(() => {
+      const activeBtn = navEl.querySelector(".studio-nav-btn.active");
+      if (activeBtn) activeBtn.scrollIntoView({ block: "nearest", inline: "center", behavior: "instant" });
+    });
   }
 
   function close() {

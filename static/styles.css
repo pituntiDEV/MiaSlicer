@@ -1312,6 +1312,7 @@ button, input, textarea {
   width: 100%;
   height: 100%;
   display: block;
+  touch-action: none;
 }
 
 .empty-stage {
@@ -1842,6 +1843,8 @@ button, input, textarea {
   padding: 24px;
   width: 100%;
   max-width: 470px;
+  max-height: 92dvh;
+  overflow-y: auto;
   box-shadow: 0 24px 60px rgba(24, 18, 52, 0.28);
   border: 3px solid var(--border);
 }
@@ -1979,12 +1982,7 @@ button, input, textarea {
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.25);
 }
 
-/* Responsive */
-@media (max-width: 1040px) {
-  .studio-grid {
-    grid-template-columns: 230px 1fr 290px;
-  }
-}
+/* Responsive rules consolidated at the bottom of styles.css */
 
 /* Topbar Toy Box Button */
 .btn-toy-box {
@@ -2826,28 +2824,6 @@ button, input, textarea {
   flex-shrink: 0;
 }
 
-@media (max-width: 760px) {
-  .studio-layout {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-  .studio-nav {
-    flex-direction: row;
-    overflow-x: auto;
-    overflow-y: hidden;
-    padding-bottom: 4px;
-  }
-  .studio-nav-btn {
-    min-width: 138px;
-  }
-  .st-grid-5 {
-    grid-template-columns: repeat(3, 1fr);
-  }
-  .st-grid-4 {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
 /* ============================================================================
    TABLET QR MODAL, SURPRISE BUTTON, SOUND TOGGLE, CONFETTI & FILAMENT PRESETS
    ============================================================================ */
@@ -2995,4 +2971,763 @@ button, input, textarea {
   height: 100vh;
   pointer-events: none;
   z-index: 9999;
+}
+
+/* ============================================================================
+   MOBILE & TABLET RESPONSIVE LAYOUT (iPad / Android / iPhone)
+   ============================================================================ */
+
+.mobile-step-tabs {
+  display: none;
+}
+
+@media (max-width: 1040px) {
+  html, body {
+    height: auto;
+    min-height: 100%;
+    width: 100%;
+    max-width: 100vw;
+    overflow-x: clip;
+    overflow-y: auto;
+  }
+
+  .topbar {
+    width: 100%;
+    max-width: 100vw;
+    height: auto;
+    min-height: 60px;
+    padding: 8px 14px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .topbar-right {
+    flex-wrap: wrap;
+    gap: 6px;
+    max-width: 100%;
+  }
+
+  .studio-grid {
+    width: 100%;
+    max-width: 100vw;
+    height: auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    padding: 12px;
+    gap: 12px;
+  }
+
+  .panel {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .panel-stage {
+    grid-column: 1 / -1;
+    order: 1;
+  }
+
+  .panel-left {
+    order: 2;
+    overflow: visible;
+  }
+
+  .panel-right {
+    order: 3;
+    overflow: visible;
+  }
+
+  .stage-wrap {
+    height: 420px;
+    min-height: 340px;
+    max-width: 100%;
+  }
+
+  .recent-list {
+    max-height: 360px;
+  }
+
+  .btn-magic-load small {
+    max-width: none;
+    white-space: normal;
+  }
+}
+
+@media (max-width: 768px) {
+  html, body {
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Compact 2-row topbar with zero horizontal overflow */
+  .topbar {
+    padding: 8px 10px;
+    gap: 7px;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .brand {
+    gap: 9px;
+    min-width: 0;
+  }
+
+  .brand-badge {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    flex-shrink: 0;
+  }
+
+  .brand h1 {
+    font-size: 18px;
+  }
+
+  .brand-sub {
+    font-size: 11px;
+  }
+
+  .topbar-right {
+    gap: 5px;
+    justify-content: flex-start;
+    width: 100%;
+  }
+
+  .status-pill {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+    padding: 5px 10px;
+    font-size: 12px;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  #printer-status-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .panel-mini-btn {
+    flex-shrink: 0;
+    font-size: 11px;
+    padding: 3px 8px;
+  }
+
+  .btn-live-monitor,
+  .btn-toy-box,
+  .btn-tablet-qr,
+  .btn-icon-soft {
+    padding: 5px 8px;
+    font-size: 11.5px;
+    border-radius: 11px;
+    gap: 4px;
+  }
+
+  .btn-sound-toggle {
+    width: 30px;
+    height: 30px;
+    font-size: 13px;
+  }
+
+  .lang-switch {
+    padding: 2px;
+    border-radius: 11px;
+  }
+
+  .lang-btn {
+    padding: 4px 7px;
+    font-size: 11px;
+  }
+
+  /* Single-column phone studio */
+  .studio-grid {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 10px 10px calc(76px + env(safe-area-inset-bottom));
+    gap: 12px;
+  }
+
+  .panel {
+    border-radius: 18px;
+    scroll-margin-top: 10px;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+
+  .panel-left {
+    order: 1;
+    padding: 12px;
+  }
+
+  .panel-stage {
+    order: 2;
+    padding: 8px;
+  }
+
+  .panel-right {
+    order: 3;
+    padding: 12px;
+  }
+
+  .btn-magic-load > div,
+  .btn-keychain-maker > div {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .btn-keychain-maker small,
+  .btn-magic-load small {
+    white-space: normal;
+    line-height: 1.25;
+  }
+
+  .studio-quick-row {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .studio-quick-chip {
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .studio-quick-chip small {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .printer-cards,
+  .double-choices {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .triple-choices {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .quad-choices {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  /* Horizontal swipeable recent toys strip on phones so 3D view sits closer */
+  .recent-list {
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    max-height: none;
+    max-width: 100%;
+    padding: 2px 2px 6px;
+    gap: 8px;
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .recent-item {
+    min-width: 205px;
+    max-width: 235px;
+    flex-shrink: 0;
+    scroll-snap-align: start;
+  }
+
+  .recent-list .empty-mini {
+    width: 100%;
+    min-width: 0;
+    padding: 12px 8px;
+  }
+
+  /* Responsive 3D stage & overlays */
+  .stage-wrap {
+    height: 52svh;
+    min-height: 300px;
+    max-height: 430px;
+    border-radius: 14px;
+  }
+
+  .empty-stage {
+    padding: 16px;
+  }
+
+  .empty-cube {
+    font-size: 46px;
+    margin-bottom: 6px;
+  }
+
+  .empty-stage h2 {
+    font-size: 21px;
+  }
+
+  .empty-stage p {
+    font-size: 13px;
+  }
+
+  .model-badge {
+    top: 8px;
+    left: 8px;
+    max-width: calc(100% - 16px);
+    padding: 6px 9px;
+    gap: 8px;
+    border-radius: 13px;
+  }
+
+  .mw-thumb {
+    width: 34px;
+    height: 34px;
+  }
+
+  .model-badge-text strong {
+    max-width: 200px;
+    font-size: 13px;
+  }
+
+  .model-badge-text span {
+    font-size: 11px;
+  }
+
+  .clamp-banner {
+    top: auto;
+    bottom: 94px;
+    left: 8px;
+    right: 8px;
+    max-width: none;
+    font-size: 11px;
+    padding: 6px 10px;
+    text-align: center;
+  }
+
+  .mc-banner {
+    top: 62px;
+    left: 8px;
+    right: 8px;
+    flex-wrap: wrap;
+    padding: 6px 9px;
+    font-size: 11px;
+    gap: 6px;
+  }
+
+  .stage-tools {
+    bottom: 8px;
+    left: 8px;
+    right: 8px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .color-swatches {
+    justify-content: center;
+    padding: 5px 8px;
+    gap: 8px;
+    border-radius: 14px;
+  }
+
+  .stage-btns {
+    justify-content: space-between;
+    padding: 5px 6px;
+    gap: 4px;
+    border-radius: 14px;
+    overflow-x: auto;
+  }
+
+  .btn-chip {
+    padding: 7px 8px;
+    font-size: 11.5px;
+    white-space: nowrap;
+    flex: 1 0 auto;
+    text-align: center;
+  }
+
+  .paint-toolbar {
+    bottom: 6px;
+    left: 6px;
+    right: 6px;
+    padding: 8px;
+    border-radius: 16px;
+    border-width: 2px;
+  }
+
+  .paint-row {
+    gap: 6px;
+    justify-content: center;
+  }
+
+  .pt-btn {
+    padding: 6px 8px;
+    font-size: 11px;
+  }
+
+  #brush-size-slider {
+    width: 78px;
+  }
+
+  .crayon-btn {
+    width: 28px;
+    height: 28px;
+  }
+
+  .paint-hint {
+    font-size: 10.5px;
+    margin-top: 4px;
+  }
+
+  /* Touch-friendly controls */
+  .choice-card {
+    padding: 10px 6px;
+  }
+
+  .choice-pill {
+    padding: 9px 4px;
+  }
+
+  #scale-slider {
+    height: 28px;
+  }
+
+  .btn-giant-go {
+    min-height: 52px;
+    padding: 14px 12px;
+    font-size: 16px;
+  }
+
+  /* Floating bottom mobile step switcher */
+  .mobile-step-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: 100vw;
+    z-index: 60;
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(12px);
+    border-top: 2px solid var(--border);
+    padding: 6px 10px calc(6px + env(safe-area-inset-bottom));
+    box-shadow: 0 -8px 24px rgba(38, 35, 68, 0.1);
+  }
+
+  .mob-tab-btn {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border: 2px solid transparent;
+    background: #f6f2fc;
+    color: var(--ink);
+    border-radius: 14px;
+    padding: 9px 4px;
+    font-size: 12.5px;
+    font-weight: 800;
+    cursor: pointer;
+    transition: all 0.14s ease;
+    white-space: nowrap;
+  }
+
+  .mob-tab-btn.active {
+    background: linear-gradient(135deg, var(--purple), var(--pink));
+    color: #fff;
+    box-shadow: 0 3px 10px rgba(132, 94, 247, 0.28);
+  }
+
+  /* All modals adapted cleanly to phone viewport */
+  .modal-backdrop {
+    padding: 8px;
+  }
+
+  .modal-card {
+    max-height: 92dvh;
+    overflow-y: auto;
+    padding: 16px;
+    border-radius: 20px;
+  }
+
+  .modal-head h2 {
+    font-size: 16.5px;
+  }
+
+  /* Full-screen Magic 3D Creator Studio sheet on phone */
+  #studio-modal.modal-backdrop {
+    padding: 0;
+  }
+
+  .studio-modal-card {
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    border: none;
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+    overflow: hidden;
+  }
+
+  .studio-modal-head {
+    position: relative;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    margin-bottom: 8px;
+    padding-right: 40px;
+  }
+
+  .studio-modal-head h2 {
+    font-size: 15.5px;
+    line-height: 1.25;
+  }
+
+  .studio-head-actions {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  #btn-close-studio {
+    position: absolute;
+    top: 0;
+    right: 0;
+  }
+
+  .btn-surprise,
+  .btn-sync-u1 {
+    font-size: 11px;
+    padding: 5px 9px;
+  }
+
+  .studio-layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .studio-nav {
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 2px 2px 6px;
+    gap: 6px;
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x proximity;
+  }
+
+  .studio-nav-btn {
+    min-width: auto;
+    flex-shrink: 0;
+    padding: 7px 11px;
+    gap: 6px;
+    border-radius: 999px;
+    scroll-snap-align: center;
+  }
+
+  .studio-nav-ico {
+    font-size: 17px;
+  }
+
+  .studio-nav-btn strong {
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .studio-nav-btn small {
+    display: none;
+  }
+
+  .studio-panel {
+    padding: 2px 2px 8px;
+    gap: 10px;
+  }
+
+  /* 16px prevents iOS Safari auto-zoom when tapping text fields */
+  .st-input,
+  .st-input-big,
+  .form-group input,
+  .form-group textarea,
+  .cfg-select {
+    font-size: 16px;
+  }
+
+  .st-grid-5 {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+
+  .st-grid-4 {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+  }
+
+  .st-grid-3 {
+    gap: 6px;
+  }
+
+  .st-doodle-canvas,
+  .st-pixel-board {
+    max-width: min(320px, 100%);
+  }
+
+  .st-upload-box input[type="file"] {
+    max-width: 100%;
+    font-size: 12px;
+  }
+
+  .st-canvas-toolbar {
+    padding: 6px 8px;
+    gap: 5px;
+  }
+
+  .st-footer {
+    padding-top: 6px;
+  }
+
+  /* Live Printer Monitor on phone */
+  .live-tabs {
+    gap: 6px;
+  }
+
+  .live-tab {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+
+  .live-hero {
+    padding: 10px;
+    gap: 10px;
+  }
+
+  .live-thumb-box {
+    width: 64px;
+    height: 64px;
+    font-size: 28px;
+  }
+
+  .live-hero-info h3 {
+    font-size: 14px;
+    margin-bottom: 6px;
+  }
+
+  .live-speed-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .live-speed-btns {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 5px;
+  }
+
+  .spd-btn {
+    padding: 6px 4px;
+    font-size: 10.5px;
+    text-align: center;
+  }
+
+  .live-controls {
+    gap: 8px;
+  }
+
+  .btn-job-pause,
+  .btn-job-resume,
+  .btn-job-stop {
+    padding: 11px 10px;
+    font-size: 13px;
+  }
+
+  .live-footer {
+    flex-direction: column;
+  }
+
+  /* Dad Settings on phone */
+  .parent-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  /* Toy Box on phone */
+  .tb-badges-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 7px;
+  }
+
+  .tb-badge-card {
+    padding: 8px;
+    gap: 7px;
+  }
+
+  .tb-badge-ico {
+    font-size: 22px;
+  }
+
+  .tb-items-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+
+  .tb-item-thumb {
+    height: 96px;
+  }
+
+  /* QR modal on phone */
+  .qr-svg-box {
+    width: min(200px, 60vw);
+    height: min(200px, 60vw);
+  }
+
+  .qr-url-pill {
+    font-size: 12px;
+    word-break: break-all;
+  }
+
+  /* Toast sits above bottom nav bar */
+  .toast {
+    bottom: calc(68px + env(safe-area-inset-bottom));
+    max-width: calc(100vw - 24px);
+    text-align: center;
+    border-radius: 16px;
+    padding: 10px 16px;
+  }
+}
+
+@media (max-width: 430px) {
+  .brand-sub {
+    display: none;
+  }
+
+  .studio-quick-row {
+    gap: 4px;
+  }
+
+  .studio-quick-chip {
+    padding: 6px 2px;
+  }
+
+  .studio-quick-chip small {
+    font-size: 9.5px;
+  }
+
+  .st-colors-row {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .live-stats-grid {
+    gap: 6px;
+  }
+
+  .live-stat {
+    padding: 8px 9px;
+  }
+
+  .live-stat strong {
+    font-size: 14px;
+  }
+
+  .mob-tab-btn {
+    font-size: 12px;
+    padding: 8px 3px;
+  }
 }

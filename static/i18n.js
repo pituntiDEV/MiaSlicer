@@ -417,6 +417,9 @@ export const I18N = {
     stGlassesMode: "🕶️ Party Glasses",
     stHairNote: "🎀 Hair clips include a rear tunnel for standard metal clips; Party Glasses include 2 snap-in arms!",
     toastSurprise: "🎲 Surprise idea ready! Tweak anything or click Create in 3D!",
+    mobTabPick: "🪄 1. Pick",
+    mobTab3d: "🦄 3D View",
+    mobTabPrint: "🚀 2. Print",
   },
 
   es: {
@@ -833,6 +836,9 @@ export const I18N = {
     stGlassesMode: "🕶️ Lentes de Fiesta",
     stHairNote: "🎀 Los broches llevan túnel trasero para deslizar un pasador metálico; ¡los lentes traen 2 patitas encajables!",
     toastSurprise: "🎲 ¡Idea sorpresa lista! Ajústala o pulsa Crear en 3D ✨",
+    mobTabPick: "🪄 1. Elegir",
+    mobTab3d: "🦄 Ver 3D",
+    mobTabPrint: "🚀 2. Imprimir",
   },
 };
 

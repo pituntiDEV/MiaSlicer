@@ -2,13 +2,15 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#fff8f1" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
   <title>MiaSlicer — My 3D Toy Workshop</title>
   <link rel="icon" type="image/x-icon" href="/favicon.ico?v=8" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=8" />
   <link rel="icon" type="image/png" sizes="512x512" href="/static/icon.png?v=8" />
   <link rel="manifest" href="/static/manifest.json?v=8" />
-  <link rel="stylesheet" href="/static/styles.css?v=10" />
+  <link rel="stylesheet" href="/static/styles.css?v=11" />
 </head>
 <body>
   <!-- Global Drag & Drop Overlay -->
@@ -72,7 +74,7 @@
   <!-- Main 3-Column Studio -->
   <main class="studio-grid">
     <!-- LEFT COLUMN: Pick your toy -->
-    <section class="panel panel-left">
+    <section id="panel-pick" class="panel panel-left">
       <div class="step-header">
         <span class="step-num">1</span>
         <h2 data-i18n="step1Title">Pick your toy</h2>
@@ -138,7 +140,7 @@
     </section>
 
     <!-- CENTER COLUMN: 3D Stage -->
-    <section class="panel panel-stage">
+    <section id="panel-stage" class="panel panel-stage">
       <div class="stage-wrap" id="stage-wrap">
         <canvas id="viewport-3d"></canvas>
 
@@ -228,7 +230,7 @@
     </section>
 
     <!-- RIGHT COLUMN: Kid-friendly controls + giant Go button -->
-    <section class="panel panel-right">
+    <section id="panel-print" class="panel panel-right">
       <div class="step-header">
         <span class="step-num">2</span>
         <h2 data-i18n="step2Title">Make it yours!</h2>
@@ -388,6 +390,19 @@
       </div>
     </section>
   </main>
+
+  <!-- MOBILE QUICK-JUMP BAR (shown only on phones <= 768px) -->
+  <nav id="mobile-step-tabs" class="mobile-step-tabs" aria-label="Mobile sections">
+    <button type="button" class="mob-tab-btn active" data-mob-target="panel-pick" data-i18n="mobTabPick">
+      🪄 1. Pick
+    </button>
+    <button type="button" class="mob-tab-btn" data-mob-target="panel-stage" data-i18n="mobTab3d">
+      🦄 3D View
+    </button>
+    <button type="button" class="mob-tab-btn" data-mob-target="panel-print" data-i18n="mobTabPrint">
+      🚀 2. Print
+    </button>
+  </nav>
 
   <!-- KID SAFETY CHECKLIST MODAL BEFORE WI-FI PRINT -->
   <div id="safety-modal" class="modal-backdrop hidden">
@@ -685,6 +700,6 @@
   <!-- Floating Toast -->
   <div id="toast" class="toast hidden"></div>
 
-  <script type="module" src="/static/app.js?v=10"></script>
+  <script type="module" src="/static/app.js?v=11"></script>
 </body>
 </html>

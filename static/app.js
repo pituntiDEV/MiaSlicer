@@ -797,6 +797,14 @@ function recolorGeometryFromSlots() {
 // =========================================================================
 // Herramientas de Pintura 3D (Pincel Mágico + Cubeta Inteligente)
 // =========================================================================
+function scrollToMobilePanel(panelId) {
+  if (window.innerWidth > 768) return;
+  const target = document.getElementById(panelId);
+  if (target) {
+    target.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+}
+
 function setPaintMode(enabled) {
   if (enabled && !state.loadedModel) return;
   if (enabled && state.printerId !== "snapmaker_u1") {
@@ -820,6 +828,7 @@ function setPaintMode(enabled) {
   syncBrushSizeUI(false);
   updatePaintHint();
   recolorGeometryFromSlots();
+  if (enabled) scrollToMobilePanel("panel-stage");
 }
 
 function syncOrbitForPaint() {
@@ -828,11 +837,19 @@ function syncOrbitForPaint() {
     controls.mouseButtons.LEFT = null;
     controls.mouseButtons.MIDDLE = THREE.MOUSE.PAN;
     controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;
+    if (controls.touches) {
+      controls.touches.ONE = null;
+      controls.touches.TWO = THREE.TOUCH.DOLLY_ROTATE;
+    }
     els.canvas.style.cursor = "crosshair";
   } else {
     controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
     controls.mouseButtons.MIDDLE = THREE.MOUSE.DOLLY;
     controls.mouseButtons.RIGHT = THREE.MOUSE.PAN;
+    if (controls.touches) {
+      controls.touches.ONE = THREE.TOUCH.ROTATE;
+      controls.touches.TWO = THREE.TOUCH.DOLLY_PAN;
+    }
     els.canvas.style.cursor = "grab";
   }
   if (brushCursorGroup && (!state.paintMode || state.paintTool !== "brush")) {
@@ -922,8 +939,13 @@ function raycastModel(evt) {
 }
 
 function onCanvasPointerDown(evt) {
-  if (!state.paintMode || evt.button !== 0 || !modelMesh) return;
-  if (state.paintTool === "move") return;
+  if (!state.paintMode || !modelMesh) return;
+  if (evt.isPrimary === false) {
+    state.isPointerPainting = false;
+    state.lastPaintClient = null;
+    return;
+  }
+  if (evt.button !== 0 || state.paintTool === "move") return;
   const hit = raycastModel(evt);
   if (!hit) return;
 
@@ -940,6 +962,7 @@ function onCanvasPointerDown(evt) {
 
 function onCanvasPointerMove(evt) {
   if (!state.paintMode || state.paintTool !== "brush" || !modelMesh) return;
+  if (evt.isPrimary === false) return;
 
   if (state.isPointerPainting && state.lastPaintClient) {
     const dx = evt.clientX - state.lastPaintClient.x;
@@ -2047,6 +2070,7 @@ async function loadModelByPath(filePath) {
     applyModelSummary(summary, true);
     await loadPreviewStl(summary.preview_url, false);
     showToast(t("toastLoaded", { name: summary.display_name }));
+    scrollToMobilePanel("panel-stage");
   } catch (err) {
     showToast(t("toastOopsPrefix") + err.message, 4500);
   } finally {
@@ -2068,6 +2092,7 @@ async function uploadModelFile(file) {
     applyModelSummary(summary, true);
     await loadPreviewStl(summary.preview_url, false);
     showToast(t("toastUploaded", { name: summary.display_name }));
+    scrollToMobilePanel("panel-stage");
   } catch (err) {
     showToast(t("toastOopsPrefix") + err.message, 4500);
   } finally {
@@ -2578,6 +2603,7 @@ function bindEvents() {
       await loadPreviewStl(summary.preview_url, false);
       playChime("magic");
       launchConfetti(52);
+      scrollToMobilePanel("panel-stage");
     },
   });
   els.btnOpenKeychain.addEventListener("click", () => studioCtrl.open());
@@ -2800,6 +2826,51 @@ function bindEvents() {
       showToast(err.message);
     }
   });
+  // Barra rápida inferior para celulares (<= 768px)
+  const mobTabBtns = Array.from(document.querySelectorAll("[data-mob-target]"));
+  if (mobTabBtns.length) {
+    const setActiveMobTab = (targetId) => {
+      mobTabBtns.forEach((b) =>
+        b.classList.toggle("active", b.dataset.mobTarget === targetId)
+      );
+    };
+    mobTabBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const tid = btn.dataset.mobTarget;
+        setActiveMobTab(tid);
+        const el = document.getElementById(tid);
+        if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+    if ("IntersectionObserver" in window) {
+      const ratios = new Map();
+      const obs = new IntersectionObserver(
+        (entries) => {
+          if (window.innerWidth > 768) return;
+          for (const e of entries) {
+            if (e.target && e.target.id) {
+              ratios.set(e.target.id, e.isIntersecting ? e.intersectionRatio : 0);
+            }
+          }
+          let bestId = null;
+          let bestRatio = 0;
+          for (const id of ["panel-pick", "panel-stage", "panel-print"]) {
+            const r = ratios.get(id) || 0;
+            if (r > bestRatio) {
+              bestRatio = r;
+              bestId = id;
+            }
+          }
+          if (bestId) setActiveMobTab(bestId);
+        },
+        { threshold: [0, 0.2, 0.4, 0.6, 0.8] }
+      );
+      ["panel-pick", "panel-stage", "panel-print"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) obs.observe(el);
+      });
+    }
+  }
 }
 
 // =========================================================================
