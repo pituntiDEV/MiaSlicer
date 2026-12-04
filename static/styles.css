@@ -5335,6 +5335,25 @@ button, input, textarea {
   font-size: 15px;
   line-height: 1.1;
   font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+}
+
+.f360-svg {
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.f360-tab,
+.f360-mini-btn,
+.f360-finish-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
 }
 
 .f360-tool-btn small {
@@ -5354,16 +5373,19 @@ button, input, textarea {
   color: #1e293b;
 }
 
-/* Sub-drawer de Primitivas 3D */
+/* Sub-drawer de Primitivas 3D / Sección / Atajos */
 .f360-prim-drawer {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
+  flex-shrink: 0;
   gap: 6px;
   background: #eff6ff;
   border: 1.5px solid #93c5fd;
   border-radius: 10px;
   padding: 6px 10px;
+  font-size: 11.5px;
+  color: #1e293b;
 }
 
 .f360-prim-drawer-lbl {
@@ -5389,6 +5411,19 @@ button, input, textarea {
 }
 
 /* Barra de estado interactiva para herramientas y restricciones */
+.f360-status-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.f360-status-row .f360-status-bar {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
 .f360-status-bar {
   background: #eff6ff;
   border: 1.5px solid #bfdbfe;
@@ -5421,12 +5456,50 @@ button, input, textarea {
 }
 
 .f360-br-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
   font-size: 10.5px;
   font-weight: 900;
   letter-spacing: 0.7px;
   color: #475569;
   border-bottom: 1.5px solid #e2e8f0;
   padding-bottom: 4px;
+}
+
+.f360-br-collapse-btn,
+.f360-br-expand-btn {
+  border: 1.5px solid #cbd5e1;
+  background: #fff;
+  color: #334155;
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 900;
+  cursor: pointer;
+  line-height: 1.2;
+}
+
+.f360-br-collapse-btn:hover,
+.f360-br-expand-btn:hover {
+  background: #dbeafe;
+  border-color: #3b82f6;
+  color: #1d4ed8;
+}
+
+.f360-br-expand-btn {
+  width: 100%;
+  padding: 8px 4px;
+}
+
+.f360-br-units {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #64748b;
+  padding: 2px 4px;
+  background: #f1f5f9;
+  border-radius: 6px;
 }
 
 .f360-br-sec {
@@ -5436,9 +5509,51 @@ button, input, textarea {
 }
 
 .f360-br-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
   font-size: 11px;
   font-weight: 800;
   color: #334155;
+}
+
+.f360-br-fold {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 2px 2px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #334155;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  text-align: left;
+}
+
+.f360-br-fold:hover {
+  color: #1d4ed8;
+}
+
+.f360-eye-btn {
+  border: none;
+  background: transparent;
+  color: #475569;
+  cursor: pointer;
+  padding: 2px 3px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.f360-eye-btn:hover {
+  background: #e2e8f0;
+  color: #1d4ed8;
 }
 
 .f360-origin-row {
@@ -5662,8 +5777,11 @@ button, input, textarea {
   left: 50%;
   transform: translateX(-50%);
   z-index: 12;
+  max-width: calc(100% - 14px);
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 6px;
   background: #1e293b;
   color: #f8fafc;
@@ -5673,6 +5791,17 @@ button, input, textarea {
   box-shadow: 0 10px 24px rgba(15, 23, 42, 0.32);
   font-size: 12px;
   font-weight: 800;
+}
+
+.sk-dim-pop-f {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sk-dim-pop-f small {
+  color: #94a3b8;
+  font-size: 11px;
 }
 
 .sk-dim-popup input {
@@ -5815,6 +5944,61 @@ body.cad-fs-active .toast {
   align-items: stretch;
 }
 
+.f360-workspace.browser-collapsed,
+.cad-fullscreen-root .f360-workspace.browser-collapsed {
+  grid-template-columns: 38px minmax(0, 1fr) 315px;
+}
+
+.f360-browser.collapsed {
+  padding: 6px 4px;
+  align-items: center;
+  overflow: hidden;
+}
+
+.f360-arrow-pill {
+  position: absolute;
+  top: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 11;
+  background: linear-gradient(135deg, #1d4ed8, #2563eb);
+  color: #fff;
+  border: 2px solid #93c5fd;
+  border-radius: 999px;
+  padding: 5px 13px;
+  font-size: 12px;
+  font-weight: 900;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 8px 20px rgba(29, 78, 216, 0.32);
+}
+
+.f360-arrow-pill.is-cut {
+  background: linear-gradient(135deg, #be123c, #e11d48);
+  border-color: #fda4af;
+  box-shadow: 0 8px 20px rgba(225, 29, 72, 0.35);
+}
+
+.f360-tl-badge {
+  font-size: 9.5px;
+  font-weight: 900;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+  flex-shrink: 0;
+}
+
+.f360-tl-tile.op-sketch .f360-tl-badge {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.f360-tl-tile.op-cut .f360-tl-badge {
+  background: #ffe4e6;
+  color: #be123c;
+}
+
 .cad-fullscreen-root .f360-browser {
   max-height: none;
   height: 100%;
@@ -5920,6 +6104,9 @@ body.cad-fs-active .toast {
   font-weight: 800;
   cursor: pointer;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .f360-sel-actions button:hover {
@@ -6010,7 +6197,9 @@ body.cad-fs-active .toast {
     height: auto;
   }
 
-  .cad-fullscreen-root .f360-workspace {
+  .cad-fullscreen-root .f360-workspace,
+  .cad-fullscreen-root .f360-workspace.browser-collapsed,
+  .f360-workspace.browser-collapsed {
     grid-template-columns: minmax(0, 1fr);
     flex: none;
   }
@@ -6018,6 +6207,10 @@ body.cad-fs-active .toast {
   .cad-fullscreen-root .f360-browser {
     max-height: 165px;
     height: auto;
+  }
+
+  .cad-fullscreen-root .f360-browser.collapsed {
+    max-height: 44px;
   }
 
   .cad-fullscreen-root .cad-stage-wrap {

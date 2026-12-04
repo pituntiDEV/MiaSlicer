@@ -1,37 +1,29 @@
 /**
- * MiaCAD 3D — Diseñador CAD Paramétrico a Medida (estilo Fusion 360 / Tinkercad Pro)
- * Integrado dentro de la pestaña "📐 Diseño CAD 3D" de MiaSlicer Avanzado.
+ * MiaCAD 3D v2.8 — Diseñador CAD Paramétrico Fullscreen estilo Autodesk Fusion 360
  *
- * - Visor 3D interactivo en vivo (Three.js + OrbitControls + rejilla en mm + ejes XYZ + vistas Iso/Top/Front/Right)
- * - Vista instantánea 60fps de sólidos (Join) y cortes translúcidos en rojo (Cut) + cálculo real CSG
- * - Árbol paramétrico de operaciones (Timeline) con Duplicar, Espejo X/Y, Reordenar, Ocultar y Eliminar
- * - Editor de Boceto 2D interactivo en milímetros (click en rejilla para extruir perfiles a medida)
- * - Plantillas de ingeniería (Escuadra M4, Caja Electrónica, Gancho, Buje/Abrazadera, Calibrador M3-M6)
- * - Guardado y carga de proyectos paramétricos editables (.json)
+ * - Pantalla completa alternable en 1 clic con la pantalla infantil de Mia (`🧸 Volver a Mia`)
+ * - Cinta agrupada Fusion 360 con iconos vectoriales SVG: CREAR | MODIFICAR | CONSTRUIR | INSPECCIONAR
+ * - Selección interactiva de planos de origen (XY/XZ/YZ), planos de construcción o CARAS 3D para bocetar
+ * - El sólido 3D permanece visible al crear un boceto sobre una cara + Proyectar Aristas (P)
+ * - Extrusión fiel a la forma exacta de cualquier cara (redonda, anillo, ranurada, spline, polígono)
+ * - Flecha 3D interactiva arrastrable para extruir (+ Unir / - Cortar) + Extensión (Distancia / Hasta Objeto / Todo)
+ * - Inspección Fusion 360: Medir 3D (I) y Análisis de Sección con plano de corte en vivo
+ * - Navegador lateral contraíble (◀/▶) con carpetas desplegables y ocultar/mostrar cuerpos y bocetos
+ * - Línea de Tiempo inferior con reproducción paso a paso, Rollback y edición separada de Boceto / Extrusión
+ * - Deshacer / Rehacer global (Ctrl+Z / Ctrl+Y) y atajos oficiales de Fusion 360 (E, H, F, I, Q, M)
  */
 
 import * as THREE from "./vendor/three.module.min.js";
 import { OrbitControls } from "./vendor/OrbitControls.js";
-import { createFusionSketchEditor } from "./cad_sketch_editor.js?v=16";
-
-const PRIMITIVE_BTNS = [
-  { type: "sketch_feature", ico: "✏️", en: "+New Sketch", es: "+Crear Boceto", cta: true },
-  { type: "box", ico: "🧊", en: "+Box", es: "+Caja" },
-  { type: "cylinder", ico: "🛢️", en: "+Cylinder", es: "+Cilindro" },
-  { type: "tube", ico: "⭕", en: "+Tube", es: "+Tubo" },
-  { type: "cone", ico: "🔺", en: "+Cone", es: "+Cono" },
-  { type: "sphere", ico: "⚪", en: "+Sphere", es: "+Esfera" },
-  { type: "wedge", ico: "📐", en: "+Wedge", es: "+Cuña" },
-  { type: "screw_hole", ico: "🔩", en: "+Screw M2-M8", es: "+Barreno" },
-  { type: "text", ico: "🔤", en: "+Text 3D", es: "+Texto" },
-];
+import { cadIcon } from "./cad_icons.js?v=17";
+import { createFusionSketchEditor } from "./cad_sketch_editor.js?v=17";
 
 const METRIC_BORES = {
   M2: 4.2, M2_5: 5.0, "M2.5": 5.0, M3: 6.0, M4: 7.6, M5: 9.2, M6: 10.8, M8: 13.8,
 };
 
-function uid() {
-  return "f_" + Math.random().toString(36).slice(2, 8);
+function uid(pref = "f") {
+  return `${pref}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
 function deepClone(obj) {
@@ -51,7 +43,6 @@ function parseBinaryStlBuffer(buffer) {
     off += 12;
     const base = i * 9;
     for (let v = 0; v < 3; v++) {
-      // Convertir CAD Z-up (x, y, z) -> Three.js Y-up (x, z, -y)
       const vx = dv.getFloat32(off, true);
       const vy = dv.getFloat32(off + 4, true);
       const vz = dv.getFloat32(off + 8, true);
@@ -73,7 +64,7 @@ function parseBinaryStlBuffer(buffer) {
 }
 
 // =========================================================================
-// UTILIDADES 2D -> 3D PARA BOCETOS FUSION 360 EN THREE.JS (60 FPS)
+// UTILIDADES 2D -> 3D PARA BOCETOS Y CONTORNOS DE CARAS
 // =========================================================================
 function sketchEntitiesBounds2D(entities, offsetMm = 0) {
   let adds = (entities || []).filter((e) => String(e.role || "add").toLowerCase() !== "hole");
@@ -82,11 +73,9 @@ function sketchEntitiesBounds2D(entities, offsetMm = 0) {
   let umin = 1e9, umax = -1e9, vmin = 1e9, vmax = -1e9;
   for (const e of adds) {
     const k = String(e.kind || "rect").toLowerCase();
-    const cx = Number(e.cx) || 0;
-    const cy = Number(e.cy) || 0;
+    const cx = Number(e.cx) || 0, cy = Number(e.cy) || 0;
     if (k === "rect") {
-      const hw = (Number(e.w) || 30) * 0.5;
-      const hh = (Number(e.h) || 20) * 0.5;
+      const hw = (Number(e.w) || 30) * 0.5, hh = (Number(e.h) || 20) * 0.5;
       if (Math.abs(Number(e.angle) || 0) > 0.01) {
         const rad = Math.hypot(hw, hh);
         umin = Math.min(umin, cx - rad); umax = Math.max(umax, cx + rad);
@@ -127,14 +116,11 @@ function sample2DEntityPoints(ent, offsetMm = 0) {
   if (k === "polyline") {
     return (ent.points || []).filter((p) => p.length >= 2).map((p) => [Number(p[0]) || 0, Number(p[1]) || 0]);
   }
-  const cx = Number(ent.cx) || 0;
-  const cy = Number(ent.cy) || 0;
+  const cx = Number(ent.cx) || 0, cy = Number(ent.cy) || 0;
   const ang = ((Number(ent.angle) || 0) * Math.PI) / 180;
-  const ca = Math.cos(ang);
-  const sa = Math.sin(ang);
+  const ca = Math.cos(ang), sa = Math.sin(ang);
   const rot = (lu, lv) => [cx + lu * ca - lv * sa, cy + lu * sa + lv * ca];
   const pts = [];
-
   if (k === "rect") {
     const hw = Math.max(0.5, (Number(ent.w) || 30) * 0.5 + offsetMm);
     const hh = Math.max(0.5, (Number(ent.h) || 20) * 0.5 + offsetMm);
@@ -143,13 +129,12 @@ function sample2DEntityPoints(ent, offsetMm = 0) {
       pts.push(rot(-hw, -hh), rot(hw, -hh), rot(hw, hh), rot(-hw, hh));
     } else {
       const segs = 6;
-      const corners = [
+      for (const [ccx, ccy, a0, a1] of [
         [hw - r, -hh + r, -Math.PI / 2, 0],
         [hw - r, hh - r, 0, Math.PI / 2],
         [-hw + r, hh - r, Math.PI / 2, Math.PI],
         [-hw + r, -hh + r, Math.PI, Math.PI * 1.5],
-      ];
-      for (const [ccx, ccy, a0, a1] of corners) {
+      ]) {
         for (let i = 0; i <= segs; i++) {
           const a = a0 + ((a1 - a0) * i) / segs;
           pts.push(rot(ccx + r * Math.cos(a), ccy + r * Math.sin(a)));
@@ -158,27 +143,25 @@ function sample2DEntityPoints(ent, offsetMm = 0) {
     }
   } else if (k === "circle") {
     const rad = Math.max(0.5, (Number(ent.diam) || 16) * 0.5 + offsetMm);
-    const segs = 28;
-    for (let i = 0; i < segs; i++) {
-      const a = (i / segs) * Math.PI * 2;
+    for (let i = 0; i < 32; i++) {
+      const a = (i / 32) * Math.PI * 2;
       pts.push(rot(rad * Math.cos(a), rad * Math.sin(a)));
     }
   } else if (k === "slot") {
     const hl = Math.max(0, (Number(ent.len) || 20) * 0.5);
     const rad = Math.max(0.5, (Number(ent.w) || 8) * 0.5 + offsetMm);
-    const segs = 10;
-    for (let i = 0; i <= segs; i++) {
-      const a = -Math.PI / 2 + (Math.PI * i) / segs;
+    for (let i = 0; i <= 10; i++) {
+      const a = -Math.PI / 2 + (Math.PI * i) / 10;
       pts.push(rot(hl + rad * Math.cos(a), rad * Math.sin(a)));
     }
-    for (let i = 0; i <= segs; i++) {
-      const a = Math.PI / 2 + (Math.PI * i) / segs;
+    for (let i = 0; i <= 10; i++) {
+      const a = Math.PI / 2 + (Math.PI * i) / 10;
       pts.push(rot(-hl + rad * Math.cos(a), rad * Math.sin(a)));
     }
   } else if (k === "polygon") {
     const sides = Math.max(3, Math.min(12, Number(ent.sides) || 6));
-    const apothem = Math.max(0.5, (Number(ent.diam) || 20) * 0.5 + offsetMm);
-    const rad = apothem / Math.cos(Math.PI / sides);
+    const ap = Math.max(0.5, (Number(ent.diam) || 20) * 0.5 + offsetMm);
+    const rad = ap / Math.cos(Math.PI / sides);
     for (let i = 0; i < sides; i++) {
       const a = (i + 0.5) * ((Math.PI * 2) / sides);
       pts.push(rot(rad * Math.cos(a), rad * Math.sin(a)));
@@ -190,8 +173,7 @@ function sample2DEntityPoints(ent, offsetMm = 0) {
 function signedPolyArea(pts) {
   let a = 0;
   for (let i = 0; i < pts.length; i++) {
-    const [x1, y1] = pts[i];
-    const [x2, y2] = pts[(i + 1) % pts.length];
+    const [x1, y1] = pts[i], [x2, y2] = pts[(i + 1) % pts.length];
     a += x1 * y2 - x2 * y1;
   }
   return a * 0.5;
@@ -205,10 +187,8 @@ function buildPathFromPts(pts, uc, vc, wantCW = false, isShape = false) {
   if (!wantCW && area < 0) ordered.reverse();
   const target = isShape ? new THREE.Shape() : new THREE.Path();
   ordered.forEach((p, idx) => {
-    const x = p[0] - uc;
-    const y = p[1] - vc;
-    if (idx === 0) target.moveTo(x, y);
-    else target.lineTo(x, y);
+    const x = p[0] - uc, y = p[1] - vc;
+    if (idx === 0) target.moveTo(x, y); else target.lineTo(x, y);
   });
   target.closePath();
   return target;
@@ -234,6 +214,72 @@ function mergeSimpleGeometries(geoms) {
   return merged;
 }
 
+/**
+ * Extrae los lazos de frontera exactos (polígonos cerrados) de una cara plana 3D (para Extruir Cara fiel a su forma!)
+ */
+function extractPlanarFaceBoundaryLoops(cadTris, plane, centerCad) {
+  const project = (p) => {
+    if (plane === "XY") return [p[0] - centerCad.x, p[1] - centerCad.y];
+    if (plane === "XZ") return [p[0] - centerCad.x, p[2] - centerCad.z];
+    return [p[1] - centerCad.y, p[2] - centerCad.z];
+  };
+  const qKey = (p) => `${Math.round(p[0] * 10)}_${Math.round(p[1] * 10)}`;
+  const edgeCounts = new Map();
+  const edgePts = new Map();
+  for (const tri of cadTris) {
+    const p2 = tri.map(project);
+    for (let i = 0; i < 3; i++) {
+      const a = p2[i], b = p2[(i + 1) % 3];
+      const ka = qKey(a), kb = qKey(b);
+      if (ka === kb) continue;
+      const uKey = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+      edgeCounts.set(uKey, (edgeCounts.get(uKey) || 0) + 1);
+      if (!edgePts.has(uKey)) edgePts.set(uKey, [a, b, ka, kb]);
+    }
+  }
+  // Aristas frontera = aparecen exactamente 1 vez
+  const adj = new Map();
+  const ptCoords = new Map();
+  for (const [uKey, cnt] of edgeCounts.entries()) {
+    if (cnt !== 1) continue;
+    const [a, b, ka, kb] = edgePts.get(uKey);
+    ptCoords.set(ka, a); ptCoords.set(kb, b);
+    if (!adj.has(ka)) adj.set(ka, []);
+    if (!adj.has(kb)) adj.set(kb, []);
+    adj.get(ka).push(kb);
+    adj.get(kb).push(ka);
+  }
+  const visitedEdges = new Set();
+  const loops = [];
+  for (const [startK, nbrs] of adj.entries()) {
+    for (const firstN of nbrs) {
+      const ek = startK < firstN ? `${startK}|${firstN}` : `${firstN}|${startK}`;
+      if (visitedEdges.has(ek)) continue;
+      const chain = [ptCoords.get(startK)];
+      let prev = startK, cur = firstN, guard = 0;
+      visitedEdges.add(ek);
+      while (cur !== startK && guard++ < 500) {
+        chain.push(ptCoords.get(cur));
+        const cand = (adj.get(cur) || []).find((n) => {
+          if (n === prev) return false;
+          const k2 = cur < n ? `${cur}|${n}` : `${n}|${cur}`;
+          return !visitedEdges.has(k2);
+        });
+        if (!cand) break;
+        const k2 = cur < cand ? `${cur}|${cand}` : `${cand}|${cur}`;
+        visitedEdges.add(k2);
+        prev = cur; cur = cand;
+      }
+      if (chain.length >= 3) {
+        const area = Math.abs(signedPolyArea(chain));
+        if (area > 1.0) loops.push({ points: chain.map((p) => [Math.round(p[0] * 100) / 100, Math.round(p[1] * 100) / 100]), area });
+      }
+    }
+  }
+  loops.sort((a, b) => b.area - a.area);
+  return loops;
+}
+
 export function createCadStudio({
   apiJson,
   getLang,
@@ -255,24 +301,95 @@ export function createCadStudio({
     templates: {},
     projects: [],
     features: [],
+    constructionPlanes: [], // [{ id, name, basePlane: "XY"|"XZ"|"YZ", offset: 15, visible: true }]
     selectedId: null,
-    selectedFace: null,    // { featureId, label, plane, normalCad, centerCad, clickCad, spanCad, boundsCad }
-    selectedProfile: null, // { featureId, profileIdx }
-    rollbackIndex: null,   // null = final de línea de tiempo; 0..N = paso activo
-    viewMode: "design",    // "design" (60fps live primitives) | "csg" (exact boolean mesh)
+    selectedFace: null,
+    selectedProfile: null,
+    rollbackIndex: null,
+    viewMode: "design",
     csgStats: null,
     initialized: false,
     editingSketchId: null,
     editingSketchIsNew: false,
+
+    // Modos interactivos Fusion 360
+    pickingSketchPlane: false,
+    inspectMode: null, // null | "measure"
+    measurePts: [],    // [{ cad: {x,y,z}, three: THREE.Vector3 }]
+    measureResult: null,
+    section: { enabled: false, axis: "Y", pos: 0 },
+
+    // Navegador lateral contraíble y carpetas plegables
+    browserCollapsed: false,
+    showOrigin: true,
+    foldersOpen: { origin: true, construct: true, bodies: true, sketches: true },
+    showShortcuts: false,
+
+    // Historial global 3D (Ctrl+Z / Ctrl+Y)
+    undo3D: [],
+    redo3D: [],
   };
 
   let playTimer = null;
+  let key3DHandler = null;
+
+  function snapshot3D() {
+    return deepClone({
+      features: st.features,
+      constructionPlanes: st.constructionPlanes,
+      selectedId: st.selectedId,
+      rollbackIndex: st.rollbackIndex,
+    });
+  }
+
+  function pushUndo3D() {
+    st.undo3D.push(snapshot3D());
+    if (st.undo3D.length > 45) st.undo3D.shift();
+    st.redo3D.length = 0;
+  }
+
+  function doUndo3D() {
+    if (!st.undo3D.length) {
+      showToast(L("Nada que deshacer", "Nothing to undo"), 1400);
+      return;
+    }
+    st.redo3D.push(snapshot3D());
+    const snap = st.undo3D.pop();
+    st.features = snap.features;
+    st.constructionPlanes = snap.constructionPlanes || [];
+    st.selectedId = snap.selectedId;
+    st.rollbackIndex = snap.rollbackIndex ?? null;
+    st.selectedFace = null;
+    st.selectedProfile = null;
+    clearFaceHighlight();
+    renderFeatureTreeAndInspector();
+    rebuildLive3DPrimitives();
+    updateSelectionBanner();
+    showToast(L("↩ Deshecho (Ctrl+Z)", "↩ Undone (Ctrl+Z)"), 1400);
+  }
+
+  function doRedo3D() {
+    if (!st.redo3D.length) {
+      showToast(L("Nada que rehacer", "Nothing to redo"), 1400);
+      return;
+    }
+    st.undo3D.push(snapshot3D());
+    const snap = st.redo3D.pop();
+    st.features = snap.features;
+    st.constructionPlanes = snap.constructionPlanes || [];
+    st.selectedId = snap.selectedId;
+    st.rollbackIndex = snap.rollbackIndex ?? null;
+    st.selectedFace = null;
+    st.selectedProfile = null;
+    clearFaceHighlight();
+    renderFeatureTreeAndInspector();
+    rebuildLive3DPrimitives();
+    updateSelectionBanner();
+    showToast(L("↪ Rehecho (Ctrl+Y)", "↪ Redone (Ctrl+Y)"), 1400);
+  }
 
   function stopTimelinePlay() {
-    if (playTimer) {
-      clearInterval(playTimer);
-      playTimer = null;
-    }
+    if (playTimer) { clearInterval(playTimer); playTimer = null; }
   }
 
   function getRollbackPos() {
@@ -284,241 +401,17 @@ export function createCadStudio({
     return st.features.slice(0, getRollbackPos());
   }
 
-  function insertFeatureAtTimeline(feat) {
+  function insertFeatureAtTimeline(feat, recordUndo = true) {
+    if (recordUndo) pushUndo3D();
     const pos = getRollbackPos();
     st.features.splice(pos, 0, feat);
     if (st.rollbackIndex !== null) st.rollbackIndex = pos + 1;
     st.selectedId = feat.id;
     st.selectedFace = null;
     st.selectedProfile = null;
+    st.pickingSketchPlane = false;
     st.viewMode = "design";
     st.csgStats = null;
-  }
-
-  function extractProfileEntitiesFromSketch(sketchFeat, profileIdx = -1) {
-    const ents = sketchFeat.entities || [];
-    const adds = ents.filter((e) => String(e.role || "add").toLowerCase() !== "hole");
-    const holes = ents.filter((e) => String(e.role || "add").toLowerCase() === "hole");
-    if (!adds.length) return { entities: [], dU: 0, dV: 0 };
-    if (profileIdx < 0 || profileIdx >= adds.length) {
-      return { entities: deepClone(ents), dU: 0, dV: 0 };
-    }
-    const chosen = adds[profileIdx];
-    const chosenPts = sample2DEntityPoints(chosen, 0);
-    const xs = chosenPts.map((p) => p[0]);
-    const ys = chosenPts.map((p) => p[1]);
-    const bx0 = Math.min(...xs), bx1 = Math.max(...xs);
-    const by0 = Math.min(...ys), by1 = Math.max(...ys);
-
-    const out = [deepClone(chosen)];
-    for (const hEnt of holes) {
-      const hPts = sample2DEntityPoints(hEnt, 0);
-      if (hPts.length < 3) continue;
-      const hcx = hPts.reduce((s, p) => s + p[0], 0) / hPts.length;
-      const hcy = hPts.reduce((s, p) => s + p[1], 0) / hPts.length;
-      if (hcx >= bx0 && hcx <= bx1 && hcy >= by0 && hcy <= by1) {
-        out.push(deepClone(hEnt));
-      }
-    }
-    const skB = sketchEntitiesBounds2D(ents, 0);
-    const prB = sketchEntitiesBounds2D(out, 0);
-    const dU = 0.5 * (prB.umin + prB.umax) - 0.5 * (skB.umin + skB.umax);
-    const dV = 0.5 * (prB.vmin + prB.vmax) - 0.5 * (skB.vmin + skB.vmax);
-    return { entities: out, dU, dV };
-  }
-
-  // Editor de Bocetos 2D estilo Fusion 360:
-  // Al terminar un boceto NUEVO NO extruye automáticamente — queda plano sobre su plano 3D
-  // para que el usuario seleccione el perfil azul y elija Extruir / Revolución / Carcasa / Loft / Cortar!
-  const sketchEditor = createFusionSketchEditor({
-    getLang,
-    onFinish: (updatedEntities, updatedPlane, savedSketchGraph) => {
-      const f = st.features.find((x) => x.id === st.editingSketchId);
-      const wasNew = st.editingSketchIsNew;
-      if (f) {
-        f.entities = updatedEntities.length
-          ? updatedEntities
-          : [{ id: uid(), kind: "rect", role: "add", cx: 0, cy: 0, w: 40, h: 28, fillet: 4, angle: 0 }];
-        if (savedSketchGraph) f.sketch_graph = savedSketchGraph;
-        f.plane = updatedPlane || f.plane || "XY";
-        if (wasNew) {
-          // Modo Fusion 360: terminar boceto NO extruye — deja los perfiles azules seleccionables!
-          f.mode_3d = "sketch_only";
-          f.name = f.name.replace(/\s*→.*$/, "");
-          st.selectedProfile = { featureId: f.id, profileIdx: 0 };
-        }
-        // Sincronizar operaciones 3D derivadas de este boceto (paramétrico asociativo!)
-        for (const child of st.features) {
-          if (child.source_sketch_id === f.id) {
-            const pIdx = Number.isInteger(child.profile_idx) ? child.profile_idx : -1;
-            const res = extractProfileEntitiesFromSketch(f, pIdx);
-            if (res.entities.length) {
-              child.entities = res.entities;
-              child.plane = f.plane;
-            }
-          }
-        }
-        st.selectedId = f.id;
-      }
-      st.editingSketchId = null;
-      st.editingSketchIsNew = false;
-      st.selectedFace = null;
-      st.viewMode = "design";
-      st.csgStats = null;
-      renderCadWorkspace();
-      showToast(
-        wasNew
-          ? L("✅ Boceto terminado (sin extruir) · Haz clic en un perfil azul y elige Extruir, Revolución, Carcasa o Loft", "✅ Sketch finished · Click a blue profile and choose Extrude, Revolve, Shell, or Loft")
-          : L("✅ Boceto 2D actualizado", "✅ 2D Sketch updated"),
-        3600
-      );
-    },
-    onCancel: () => {
-      if (st.editingSketchIsNew && st.editingSketchId) {
-        const f = st.features.find((x) => x.id === st.editingSketchId);
-        if (f && (!f.entities || !f.entities.length)) {
-          st.features = st.features.filter((x) => x.id !== st.editingSketchId);
-          st.selectedId = st.features[0]?.id || null;
-        }
-      }
-      st.editingSketchId = null;
-      st.editingSketchIsNew = false;
-      renderCadWorkspace();
-    },
-  });
-
-  function openSketchEditorFor(feat, isNew = false) {
-    if (!hostEl || !feat) return;
-    stopTimelinePlay();
-    st.editingSketchId = feat.id;
-    st.editingSketchIsNew = isNew;
-    st.selectedFace = null;
-    st.selectedProfile = null;
-    disposeViewport();
-    sketchEditor.open(hostEl, feat);
-  }
-
-  // Three.js mini-viewport dedicado a MiaCAD
-  let hostEl = null;
-  let scene = null;
-  let camera = null;
-  let renderer = null;
-  let controls = null;
-  let animId = null;
-  let resizeObs = null;
-  let designGroup = null;
-  let csgMesh = null;
-  let faceHighlightMesh = null;
-  let faceHighlightEdges = null;
-  const pickMeshes = [];
-
-  function clearFaceHighlight() {
-    if (faceHighlightMesh && scene) {
-      scene.remove(faceHighlightMesh);
-      faceHighlightMesh.geometry.dispose();
-      faceHighlightMesh.material.dispose();
-      faceHighlightMesh = null;
-    }
-    if (faceHighlightEdges && scene) {
-      scene.remove(faceHighlightEdges);
-      faceHighlightEdges.geometry.dispose();
-      faceHighlightEdges.material.dispose();
-      faceHighlightEdges = null;
-    }
-  }
-
-  function disposeViewport() {
-    stopTimelinePlay();
-    clearFaceHighlight();
-    if (animId) {
-      cancelAnimationFrame(animId);
-      animId = null;
-    }
-    if (resizeObs) {
-      resizeObs.disconnect();
-      resizeObs = null;
-    }
-    if (renderer) {
-      renderer.dispose();
-      renderer = null;
-    }
-    controls = null;
-    scene = null;
-    camera = null;
-    designGroup = null;
-    csgMesh = null;
-  }
-
-  async function ensureTemplatesLoaded() {
-    if (st.initialized) return;
-    try {
-      const data = await apiJson("/api/cad/templates");
-      st.templates = data.templates || {};
-      st.projects = data.projects || [];
-      if (!st.features.length) {
-        const defTpl = st.templates.sketch_flange || st.templates.l_bracket;
-        if (defTpl) {
-          st.features = deepClone(defTpl.features);
-          st.selectedId = st.features[0]?.id || null;
-          st.projectName = L("Placa_Boceto_3D", "Sketch_Plate_3D");
-        }
-      }
-      st.initialized = true;
-    } catch (err) {
-      showToast("⚠️ CAD: " + err.message, 4000);
-    }
-  }
-
-  function makeDefaultFeature(type) {
-    const base = {
-      id: uid(),
-      type,
-      op: type === "screw_hole" ? "cut" : "join",
-      x: 0,
-      y: 0,
-      z: 0,
-      rx: 0,
-      ry: 0,
-      rz: 0,
-      spool: 1,
-      smooth: 0,
-      visible: true,
-    };
-    const count = st.features.length + 1;
-    if (type === "box") return { ...base, name: L(`Caja ${count}`, `Box ${count}`), w: 30, d: 24, h: 12, fillet: 2 };
-    if (type === "cylinder") return { ...base, name: L(`Cilindro ${count}`, `Cylinder ${count}`), diam: 18, h: 16, sides: 0 };
-    if (type === "tube") return { ...base, name: L(`Tubo ${count}`, `Tube ${count}`), outer_diam: 28, inner_diam: 18, h: 16 };
-    if (type === "cone") return { ...base, name: L(`Cono ${count}`, `Cone ${count}`), bottom_diam: 24, top_diam: 10, h: 18 };
-    if (type === "sphere") return { ...base, name: L(`Esfera ${count}`, `Sphere ${count}`), diam: 20 };
-    if (type === "wedge") return { ...base, name: L(`Cuña ${count}`, `Wedge ${count}`), w: 8, d: 24, h: 24 };
-    if (type === "screw_hole") return { ...base, name: L(`Barreno M4 #${count}`, `M4 Hole #${count}`), metric: "M4", head_type: "countersink", h: 18, z: -3 };
-    if (type === "text") return { ...base, name: L(`Texto ${count}`, `Text ${count}`), text: "PRO", w: 36, d: 12, h: 1.8, z: 6, spool: 2 };
-    if (type === "sketch_feature") {
-      return {
-        ...base,
-        name: L(`Boceto ${count}`, `Sketch ${count}`),
-        plane: "XY",
-        mode_3d: "sketch_only",
-        h: 10,
-        taper_deg: 0,
-        chamfer_mm: 0,
-        offset_mm: 0,
-        revolve_deg: 360,
-        wall_mm: 2.6,
-        floor_mm: 2.4,
-        top_scale: 0.65,
-        entities: [],
-      };
-    }
-    if (type === "sketch") {
-      return {
-        ...base,
-        name: L(`Boceto 2D ${count}`, `2D Sketch ${count}`),
-        h: 10,
-        points: [[0, 0], [36, 0], [36, 12], [12, 12], [12, 32], [0, 32]],
-      };
-    }
-    return base;
   }
 
   function featureHeight(f) {
@@ -543,33 +436,328 @@ export function createCadStudio({
     return Number(f.h) || 12;
   }
 
+  function featureBoundsCad(f) {
+    const cx = Number(f.x) || 0, cy = Number(f.y) || 0, z0 = Number(f.z) || 0;
+    const h = featureHeight(f);
+    let w = 24, d = 24;
+    if (f.type === "box" || f.type === "wedge" || f.type === "text") {
+      w = Number(f.w) || 24; d = Number(f.d) || 24;
+    } else if (f.type === "cylinder" || f.type === "sphere") {
+      w = d = Number(f.diam) || 20;
+    } else if (f.type === "tube") {
+      w = d = Number(f.outer_diam) || 26;
+    } else if (f.type === "cone") {
+      w = d = Math.max(Number(f.bottom_diam) || 24, Number(f.top_diam) || 10);
+    } else if (f.type === "sketch_feature") {
+      const b = sketchEntitiesBounds2D(f.entities || [], Number(f.offset_mm) || 0);
+      const plane = String(f.plane || "XY").toUpperCase();
+      if (String(f.mode_3d || "").toLowerCase() === "revolve") {
+        const rm = Math.max(Math.abs(b.umin), Math.abs(b.umax), 4);
+        w = d = rm * 2;
+      } else if (plane === "XZ") {
+        w = b.umax - b.umin; d = Math.max(1, Number(f.h) || 12);
+      } else if (plane === "YZ") {
+        w = Math.max(1, Number(f.h) || 12); d = b.umax - b.umin;
+      } else {
+        w = b.umax - b.umin; d = b.vmax - b.vmin;
+      }
+    }
+    return { minX: cx - w * 0.5, maxX: cx + w * 0.5, minY: cy - d * 0.5, maxY: cy + d * 0.5, minZ: z0, maxZ: z0 + h };
+  }
+
+  function getGlobalBoundsCad(excludeId = null) {
+    let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, minZ = 1e9, maxZ = -1e9;
+    for (const f of getActiveTimelineFeatures()) {
+      if (f.id === excludeId || f.visible === false) continue;
+      if (f.type === "sketch_feature" && String(f.mode_3d || "").toLowerCase() === "sketch_only") continue;
+      const b = featureBoundsCad(f);
+      minX = Math.min(minX, b.minX); maxX = Math.max(maxX, b.maxX);
+      minY = Math.min(minY, b.minY); maxY = Math.max(maxY, b.maxY);
+      minZ = Math.min(minZ, b.minZ); maxZ = Math.max(maxZ, b.maxZ);
+    }
+    if (minX > maxX) return { minX: -30, maxX: 30, minY: -30, maxY: 30, minZ: 0, maxZ: 24 };
+    return { minX, maxX, minY, maxY, minZ, maxZ };
+  }
+
+  /**
+   * Calcula la proyección ortográfica 2D de TODOS los cuerpos 3D sobre el plano de un boceto
+   * para que el sólido 3D NUNCA desaparezca al bocetar encima de una cara y se puedan PROYECTAR aristas (P)!
+   */
+  function buildBackdrop3DForSketch(sketchFeat) {
+    const plane = String(sketchFeat.plane || "XY").toUpperCase();
+    const sx = Number(sketchFeat.x) || 0, sy = Number(sketchFeat.y) || 0, sz = Number(sketchFeat.z) || 0;
+    const bodies = [];
+    for (const f of getActiveTimelineFeatures()) {
+      if (f.id === sketchFeat.id || f.visible === false) continue;
+      if (f.type === "sketch_feature" && String(f.mode_3d || "").toLowerCase() === "sketch_only") continue;
+      const b = featureBoundsCad(f);
+      let isOnFace = false;
+      if (plane === "XY") isOnFace = Math.abs(b.maxZ - sz) < 1.8 || Math.abs(b.minZ - sz) < 1.8 || (sz >= b.minZ && sz <= b.maxZ);
+      else if (plane === "XZ") isOnFace = Math.abs(b.maxY - sy) < 1.8 || Math.abs(b.minY - sy) < 1.8;
+      else isOnFace = Math.abs(b.maxX - sx) < 1.8 || Math.abs(b.minX - sx) < 1.8;
+
+      const polys = [], circles = [], edges = [];
+      const addPolyWithEdges = (pts) => {
+        if (!pts || pts.length < 3) return;
+        polys.push(pts);
+        for (let i = 0; i < pts.length; i++) {
+          const a = pts[i], n = pts[(i + 1) % pts.length];
+          if (Math.hypot(n[0] - a[0], n[1] - a[1]) > 0.25) edges.push([a[0], a[1], n[0], n[1]]);
+        }
+      };
+
+      if (plane === "XY") {
+        const ox = (Number(f.x) || 0) - sx, oy = (Number(f.y) || 0) - sy;
+        if (f.type === "cylinder" || f.type === "sphere") {
+          const r = (Number(f.diam) || 20) * 0.5;
+          circles.push({ cx: ox, cy: oy, r });
+          polys.push(sample2DEntityPoints({ kind: "circle", cx: ox, cy: oy, diam: r * 2 }));
+        } else if (f.type === "tube") {
+          const ro = (Number(f.outer_diam) || 26) * 0.5, ri = (Number(f.inner_diam) || 16) * 0.5;
+          circles.push({ cx: ox, cy: oy, r: ro }, { cx: ox, cy: oy, r: ri });
+          polys.push(sample2DEntityPoints({ kind: "circle", cx: ox, cy: oy, diam: ro * 2 }));
+        } else if (f.type === "sketch_feature" && String(f.plane || "XY").toUpperCase() === "XY") {
+          const sb = sketchEntitiesBounds2D(f.entities || [], 0);
+          const uc = 0.5 * (sb.umin + sb.umax), vc = 0.5 * (sb.vmin + sb.vmax);
+          for (const e of f.entities || []) {
+            if (e.kind === "circle") {
+              const cx = (Number(e.cx) || 0) - uc + ox, cy = (Number(e.cy) || 0) - vc + oy;
+              const r = (Number(e.diam) || 16) * 0.5;
+              circles.push({ cx, cy, r });
+              if (e.role !== "hole") polys.push(sample2DEntityPoints({ kind: "circle", cx, cy, diam: r * 2 }));
+            } else {
+              const pts = sample2DEntityPoints(e, 0).map((p) => [p[0] - uc + ox, p[1] - vc + oy]);
+              if (e.role !== "hole") addPolyWithEdges(pts);
+              else {
+                for (let i = 0; i < pts.length; i++) {
+                  const a = pts[i], n = pts[(i + 1) % pts.length];
+                  edges.push([a[0], a[1], n[0], n[1]]);
+                }
+              }
+            }
+          }
+        } else {
+          const hw = (b.maxX - b.minX) * 0.5, hh = (b.maxY - b.minY) * 0.5;
+          const ccx = 0.5 * (b.minX + b.maxX) - sx, ccy = 0.5 * (b.minY + b.maxY) - sy;
+          addPolyWithEdges([[ccx - hw, ccy - hh], [ccx + hw, ccy - hh], [ccx + hw, ccy + hh], [ccx - hw, ccy + hh]]);
+        }
+      } else if (plane === "XZ") {
+        const u0 = b.minX - sx, u1 = b.maxX - sx, v0 = b.minZ - sz, v1 = b.maxZ - sz;
+        addPolyWithEdges([[u0, v0], [u1, v0], [u1, v1], [u0, v1]]);
+      } else {
+        const u0 = b.minY - sy, u1 = b.maxY - sy, v0 = b.minZ - sz, v1 = b.maxZ - sz;
+        addPolyWithEdges([[u0, v0], [u1, v0], [u1, v1], [u0, v1]]);
+      }
+      bodies.push({ id: f.id, name: f.name || f.type, isOnFace, polys, circles, edges });
+    }
+    return { bodies };
+  }
+
+  function extractProfileEntitiesFromSketch(sketchFeat, profileIdx = -1) {
+    const ents = sketchFeat.entities || [];
+    const adds = ents.filter((e) => String(e.role || "add").toLowerCase() !== "hole");
+    const holes = ents.filter((e) => String(e.role || "add").toLowerCase() === "hole");
+    if (!adds.length) return { entities: [], dU: 0, dV: 0 };
+    if (profileIdx < 0 || profileIdx >= adds.length) return { entities: deepClone(ents), dU: 0, dV: 0 };
+    const chosen = adds[profileIdx];
+    const chosenPts = sample2DEntityPoints(chosen, 0);
+    const xs = chosenPts.map((p) => p[0]), ys = chosenPts.map((p) => p[1]);
+    const bx0 = Math.min(...xs), bx1 = Math.max(...xs), by0 = Math.min(...ys), by1 = Math.max(...ys);
+    const out = [deepClone(chosen)];
+    for (const hEnt of holes) {
+      const hPts = sample2DEntityPoints(hEnt, 0);
+      if (hPts.length < 3) continue;
+      const hcx = hPts.reduce((s, p) => s + p[0], 0) / hPts.length;
+      const hcy = hPts.reduce((s, p) => s + p[1], 0) / hPts.length;
+      if (hcx >= bx0 && hcx <= bx1 && hcy >= by0 && hcy <= by1) out.push(deepClone(hEnt));
+    }
+    const skB = sketchEntitiesBounds2D(ents, 0), prB = sketchEntitiesBounds2D(out, 0);
+    return {
+      entities: out,
+      dU: 0.5 * (prB.umin + prB.umax) - 0.5 * (skB.umin + skB.umax),
+      dV: 0.5 * (prB.vmin + prB.vmax) - 0.5 * (skB.vmin + skB.vmax),
+    };
+  }
+
+  // Editor de Bocetos 2D estilo Fusion 360
+  const sketchEditor = createFusionSketchEditor({
+    getLang,
+    onFinish: (updatedEntities, updatedPlane, savedSketchGraph) => {
+      const f = st.features.find((x) => x.id === st.editingSketchId);
+      const wasNew = st.editingSketchIsNew;
+      if (f) {
+        f.entities = updatedEntities.length
+          ? updatedEntities
+          : [{ id: uid("e"), kind: "rect", role: "add", cx: 0, cy: 0, w: 40, h: 28, fillet: 4, angle: 0 }];
+        if (savedSketchGraph) f.sketch_graph = savedSketchGraph;
+        f.plane = updatedPlane || f.plane || "XY";
+        if (wasNew) {
+          f.mode_3d = "sketch_only";
+          f.name = f.name.replace(/\s*→.*$/, "");
+          st.selectedProfile = { featureId: f.id, profileIdx: 0 };
+        }
+        for (const child of st.features) {
+          if (child.source_sketch_id === f.id) {
+            const pIdx = Number.isInteger(child.profile_idx) ? child.profile_idx : -1;
+            const res = extractProfileEntitiesFromSketch(f, pIdx);
+            if (res.entities.length) { child.entities = res.entities; child.plane = f.plane; }
+          }
+        }
+        st.selectedId = f.id;
+      }
+      st.editingSketchId = null;
+      st.editingSketchIsNew = false;
+      st.selectedFace = null;
+      st.viewMode = "design";
+      st.csgStats = null;
+      renderCadWorkspace();
+      showToast(
+        wasNew
+          ? L("✅ Boceto terminado (sin extruir) · Haz clic en un perfil azul y elige Extruir (E), Revolución, Carcasa o Loft", "✅ Sketch finished · Click a blue profile and choose Extrude (E), Revolve, Shell, or Loft")
+          : L("✅ Boceto 2D actualizado", "✅ 2D Sketch updated"),
+        3400
+      );
+    },
+    onCancel: () => {
+      if (st.editingSketchIsNew && st.editingSketchId) {
+        const f = st.features.find((x) => x.id === st.editingSketchId);
+        if (f && (!f.entities || !f.entities.length)) {
+          st.features = st.features.filter((x) => x.id !== st.editingSketchId);
+          st.selectedId = st.features[0]?.id || null;
+        }
+      }
+      st.editingSketchId = null;
+      st.editingSketchIsNew = false;
+      renderCadWorkspace();
+    },
+  });
+
+  function openSketchEditorFor(feat, isNew = false) {
+    if (!hostEl || !feat) return;
+    stopTimelinePlay();
+    unbind3DKeys();
+    const backdrop = buildBackdrop3DForSketch(feat);
+    st.editingSketchId = feat.id;
+    st.editingSketchIsNew = isNew;
+    st.selectedFace = null;
+    st.selectedProfile = null;
+    st.pickingSketchPlane = false;
+    disposeViewport();
+    sketchEditor.open(hostEl, feat, backdrop);
+  }
+
   // =========================================================================
-  // CONSTRUCCIÓN DE VISTA PREVIA 3D EN VIVO (60 FPS EN THREE.JS)
+  // THREE.JS VIEWPORT + FLECHA 3D DE EXTRUSIÓN + PLANOS DE CONSTRUCCIÓN + SECCIÓN
   // =========================================================================
+  let hostEl = null;
+  let scene = null;
+  let camera = null;
+  let renderer = null;
+  let controls = null;
+  let animId = null;
+  let resizeObs = null;
+  let designGroup = null;
+  let originPlanesGroup = null;
+  let constructPlanesGroup = null;
+  let extrudeArrowGroup = null;
+  let measureGroup = null;
+  let csgMesh = null;
+  let faceHighlightMesh = null;
+  let faceHighlightEdges = null;
+  let sectionPlane = null;
+  const pickMeshes = [];
+  const planePickMeshes = [];
+  const arrowPickMeshes = [];
+
+  function clearFaceHighlight() {
+    if (faceHighlightMesh && scene) { scene.remove(faceHighlightMesh); faceHighlightMesh.geometry.dispose(); faceHighlightMesh.material.dispose(); faceHighlightMesh = null; }
+    if (faceHighlightEdges && scene) { scene.remove(faceHighlightEdges); faceHighlightEdges.geometry.dispose(); faceHighlightEdges.material.dispose(); faceHighlightEdges = null; }
+  }
+
+  function clearGroup(grp) {
+    if (!grp) return;
+    while (grp.children.length) {
+      const ch = grp.children.pop();
+      ch.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) { if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose()); else o.material.dispose(); }
+      });
+    }
+  }
+
+  function unbind3DKeys() {
+    if (key3DHandler) { window.removeEventListener("keydown", key3DHandler); key3DHandler = null; }
+  }
+
+  function disposeViewport() {
+    stopTimelinePlay();
+    unbind3DKeys();
+    clearFaceHighlight();
+    if (animId) { cancelAnimationFrame(animId); animId = null; }
+    if (resizeObs) { resizeObs.disconnect(); resizeObs = null; }
+    if (renderer) { renderer.dispose(); renderer = null; }
+    controls = null; scene = null; camera = null;
+    designGroup = null; originPlanesGroup = null; constructPlanesGroup = null;
+    extrudeArrowGroup = null; measureGroup = null; csgMesh = null;
+  }
+
+  async function ensureTemplatesLoaded() {
+    if (st.initialized) return;
+    try {
+      const data = await apiJson("/api/cad/templates");
+      st.templates = data.templates || {};
+      st.projects = data.projects || [];
+      if (!st.features.length) {
+        const defTpl = st.templates.sketch_flange || st.templates.l_bracket;
+        if (defTpl) {
+          st.features = deepClone(defTpl.features);
+          st.selectedId = st.features[0]?.id || null;
+          st.projectName = L("Placa_Boceto_3D", "Sketch_Plate_3D");
+        }
+      }
+      st.initialized = true;
+    } catch (err) {
+      showToast("⚠️ CAD: " + err.message, 4000);
+    }
+  }
+
+  function makeDefaultFeature(type) {
+    const base = {
+      id: uid(), type, op: type === "screw_hole" ? "cut" : "join",
+      x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, spool: 1, smooth: 0, visible: true,
+    };
+    const count = st.features.length + 1;
+    if (type === "box") return { ...base, name: L(`Caja ${count}`, `Box ${count}`), w: 30, d: 24, h: 12, fillet: 2 };
+    if (type === "cylinder") return { ...base, name: L(`Cilindro ${count}`, `Cylinder ${count}`), diam: 18, h: 16, sides: 0 };
+    if (type === "tube") return { ...base, name: L(`Tubo ${count}`, `Tube ${count}`), outer_diam: 28, inner_diam: 18, h: 16 };
+    if (type === "cone") return { ...base, name: L(`Cono ${count}`, `Cone ${count}`), bottom_diam: 24, top_diam: 10, h: 18 };
+    if (type === "sphere") return { ...base, name: L(`Esfera ${count}`, `Sphere ${count}`), diam: 20 };
+    if (type === "wedge") return { ...base, name: L(`Cuña ${count}`, `Wedge ${count}`), w: 8, d: 24, h: 24 };
+    if (type === "screw_hole") return { ...base, name: L(`Barreno M4 #${count}`, `M4 Hole #${count}`), metric: "M4", head_type: "countersink", h: 18, z: -3 };
+    if (type === "text") return { ...base, name: L(`Texto ${count}`, `Text ${count}`), text: "PRO", w: 36, d: 12, h: 1.8, z: 6, spool: 2 };
+    if (type === "sketch_feature") {
+      return {
+        ...base, name: L(`Boceto ${count}`, `Sketch ${count}`),
+        plane: "XY", mode_3d: "sketch_only", extent_type: "distance", symmetric: false,
+        h: 10, taper_deg: 0, chamfer_mm: 0, offset_mm: 0, revolve_deg: 360, wall_mm: 2.6, floor_mm: 2.4, top_scale: 0.65, entities: [],
+      };
+    }
+    return base;
+  }
+
   function createThreeGeometryForFeature(f) {
     const h = Math.max(0.5, featureHeight(f));
     if (f.type === "box") {
-      const w = Math.max(1, Number(f.w) || 30);
-      const d = Math.max(1, Number(f.d) || 30);
+      const w = Math.max(1, Number(f.w) || 30), d = Math.max(1, Number(f.d) || 30);
       const r = Math.max(0, Math.min(Number(f.fillet) || 0, w * 0.45, d * 0.45));
       if (r > 0.2) {
-        const hw = w * 0.5;
-        const hd = d * 0.5;
-        const sh = new THREE.Shape();
-        sh.moveTo(-hw + r, -hd);
-        sh.lineTo(hw - r, -hd);
-        sh.absarc(hw - r, -hd + r, r, -Math.PI / 2, 0, false);
-        sh.lineTo(hw, hd - r);
-        sh.absarc(hw - r, hd - r, r, 0, Math.PI / 2, false);
-        sh.lineTo(-hw + r, hd);
-        sh.absarc(-hw + r, hd - r, r, Math.PI / 2, Math.PI, false);
-        sh.lineTo(-hw, -hd + r);
-        sh.absarc(-hw + r, -hd + r, r, Math.PI, Math.PI * 1.5, false);
+        const hw = w * 0.5, hd = d * 0.5, sh = new THREE.Shape();
+        sh.moveTo(-hw + r, -hd); sh.lineTo(hw - r, -hd); sh.absarc(hw - r, -hd + r, r, -Math.PI / 2, 0, false);
+        sh.lineTo(hw, hd - r); sh.absarc(hw - r, hd - r, r, 0, Math.PI / 2, false);
+        sh.lineTo(-hw + r, hd); sh.absarc(-hw + r, hd - r, r, Math.PI / 2, Math.PI, false);
+        sh.lineTo(-hw, -hd + r); sh.absarc(-hw + r, -hd + r, r, Math.PI, Math.PI * 1.5, false);
         const g = new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false, curveSegments: 10 });
-        // Extrude va en +Z -> centrar en Z y rotar a Y-up
-        g.translate(0, 0, -h * 0.5);
-        g.rotateX(-Math.PI / 2);
-        return g;
+        g.translate(0, 0, -h * 0.5); g.rotateX(-Math.PI / 2); return g;
       }
       return new THREE.BoxGeometry(w, h, d);
     }
@@ -582,78 +770,50 @@ export function createCadStudio({
     if (f.type === "tube") {
       const ro = Math.max(1, (Number(f.outer_diam) || 26) * 0.5);
       const ri = Math.max(0.2, Math.min(ro - 0.3, (Number(f.inner_diam) || 16) * 0.5));
-      const sh = new THREE.Shape();
-      sh.absarc(0, 0, ro, 0, Math.PI * 2, false);
-      const hole = new THREE.Path();
-      hole.absarc(0, 0, ri, 0, Math.PI * 2, true);
-      sh.holes.push(hole);
+      const sh = new THREE.Shape(); sh.absarc(0, 0, ro, 0, Math.PI * 2, false);
+      const hole = new THREE.Path(); hole.absarc(0, 0, ri, 0, Math.PI * 2, true); sh.holes.push(hole);
       const g = new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false, curveSegments: 28 });
-      g.translate(0, 0, -h * 0.5);
-      g.rotateX(-Math.PI / 2);
-      return g;
+      g.translate(0, 0, -h * 0.5); g.rotateX(-Math.PI / 2); return g;
     }
-    if (f.type === "cone") {
-      const rb = Math.max(0.1, (Number(f.bottom_diam) || 24) * 0.5);
-      const rt = Math.max(0.1, (Number(f.top_diam) || 10) * 0.5);
-      return new THREE.CylinderGeometry(rt, rb, h, 32);
-    }
-    if (f.type === "sphere") {
-      return new THREE.SphereGeometry(Math.max(1, (Number(f.diam) || 20) * 0.5), 24, 18);
-    }
+    if (f.type === "cone") return new THREE.CylinderGeometry(Math.max(0.1, (Number(f.top_diam) || 10) * 0.5), Math.max(0.1, (Number(f.bottom_diam) || 24) * 0.5), h, 32);
+    if (f.type === "sphere") return new THREE.SphereGeometry(Math.max(1, (Number(f.diam) || 20) * 0.5), 24, 18);
     if (f.type === "wedge") {
-      const w = Math.max(1, Number(f.w) || 10);
-      const d = Math.max(1, Number(f.d) || 24);
-      // Triángulo en plano (Y_cad, Z_cad): (-d/2, -h/2) -> (+d/2, -h/2) -> (-d/2, +h/2)
-      const sh = new THREE.Shape();
-      sh.moveTo(-d * 0.5, -h * 0.5);
-      sh.lineTo(d * 0.5, -h * 0.5);
-      sh.lineTo(-d * 0.5, h * 0.5);
-      sh.closePath();
+      const w = Math.max(1, Number(f.w) || 10), d = Math.max(1, Number(f.d) || 24);
+      const sh = new THREE.Shape(); sh.moveTo(-d * 0.5, -h * 0.5); sh.lineTo(d * 0.5, -h * 0.5); sh.lineTo(-d * 0.5, h * 0.5); sh.closePath();
       const g = new THREE.ExtrudeGeometry(sh, { depth: w, bevelEnabled: false });
-      g.translate(0, 0, -w * 0.5);
-      // Mapear (x_2d=Y_cad, y_2d=Z_cad, z_ext=X_cad) -> Three.js (x=X_cad, y=Z_cad, z=-Y_cad)
-      g.rotateY(Math.PI / 2);
-      return g;
+      g.translate(0, 0, -w * 0.5); g.rotateY(Math.PI / 2); return g;
     }
     if (f.type === "screw_hole") {
       const dHead = METRIC_BORES[f.metric] || 7.6;
       const r = (f.head_type === "through" ? dHead * 0.58 : dHead) * 0.5;
       return new THREE.CylinderGeometry(r, r * 0.65, h, 20);
     }
-    if (f.type === "text") {
-      return new THREE.BoxGeometry(Math.max(8, Number(f.w) || 36), h, Math.max(5, Number(f.d) || 12));
-    }
+    if (f.type === "text") return new THREE.BoxGeometry(Math.max(8, Number(f.w) || 36), h, Math.max(5, Number(f.d) || 12));
     if (f.type === "sketch_feature") {
       const ents = f.entities || [];
       const adds = ents.filter((e) => String(e.role || "add").toLowerCase() !== "hole");
       const holes = ents.filter((e) => String(e.role || "add").toLowerCase() === "hole");
       if (!adds.length) return new THREE.BoxGeometry(20, 10, 20);
-
       const mode = String(f.mode_3d || "extrude").toLowerCase();
       const plane = String(f.plane || "XY").toUpperCase();
       const offsetMm = Number(f.offset_mm) || 0;
       const b = sketchEntitiesBounds2D(ents, offsetMm);
-      const uc = 0.5 * (b.umin + b.umax);
-      const vc = 0.5 * (b.vmin + b.vmax);
+      const uc = 0.5 * (b.umin + b.umax), vc = 0.5 * (b.vmin + b.vmax);
 
-      // --- REVOLVE (LatheGeometry alrededor del eje vertical Y_three = Z_cad) ---
       if (mode === "revolve") {
         const revDeg = Math.max(15, Math.min(360, Number(f.revolve_deg) || 360));
-        const revRad = (revDeg * Math.PI) / 180;
         const geoms = [];
         for (const aEnt of adds) {
           const pts = sample2DEntityPoints(aEnt, offsetMm);
           if (pts.length < 3) continue;
           const v2 = pts.map((p) => new THREE.Vector2(Math.max(0.05, p[0]), p[1] - vc));
           v2.push(v2[0].clone());
-          const g = new THREE.LatheGeometry(v2, revDeg < 359 ? 28 : 36, 0, revRad);
-          g.rotateY(-Math.PI / 2);
-          geoms.push(g);
+          const g = new THREE.LatheGeometry(v2, revDeg < 359 ? 28 : 36, 0, (revDeg * Math.PI) / 180);
+          g.rotateY(-Math.PI / 2); geoms.push(g);
         }
         return mergeSimpleGeometries(geoms);
       }
 
-      // --- EXTRUDE / SHELL / LOFT sobre plano XY, XZ o YZ ---
       const extH = Math.max(0.8, Number(f.h) || 12);
       const chamfer = mode === "extrude" ? Math.max(0, Math.min(extH * 0.35, Number(f.chamfer_mm) || 0)) : 0;
       const taperDeg = mode === "extrude" ? Math.max(-35, Math.min(35, Number(f.taper_deg) || 0)) : 0;
@@ -664,13 +824,8 @@ export function createCadStudio({
         const aPts = sample2DEntityPoints(aEnt, offsetMm);
         const shape = buildPathFromPts(aPts, uc, vc, false, true);
         if (!shape) continue;
-
-        // Adjuntar huecos cuyo centro caiga dentro del bounding box de este perfil
-        const xs = aPts.map((p) => p[0]);
-        const ys = aPts.map((p) => p[1]);
-        const bx0 = Math.min(...xs), bx1 = Math.max(...xs);
-        const by0 = Math.min(...ys), by1 = Math.max(...ys);
-
+        const xs = aPts.map((p) => p[0]), ys = aPts.map((p) => p[1]);
+        const bx0 = Math.min(...xs), bx1 = Math.max(...xs), by0 = Math.min(...ys), by1 = Math.max(...ys);
         for (const hEnt of holes) {
           const hPts = sample2DEntityPoints(hEnt, 0);
           if (hPts.length < 3) continue;
@@ -681,109 +836,244 @@ export function createCadStudio({
             if (hp) shape.holes.push(hp);
           }
         }
-
-        const orientToPlane = (g) => {
-          if (plane === "XY") g.rotateX(-Math.PI / 2);
-          else if (plane === "YZ") g.rotateY(Math.PI / 2);
-          return g;
-        };
-
+        const orient = (g) => { if (plane === "XY") g.rotateX(-Math.PI / 2); else if (plane === "YZ") g.rotateY(Math.PI / 2); return g; };
         if (mode === "shell") {
           const wall = Math.max(1.0, Math.min(15.0, Number(f.wall_mm) || 2.6));
           const floorT = Math.max(0.8, Math.min(extH - 0.8, Number(f.floor_mm) || 2.4));
-          const wallH = Math.max(0.5, extH - floorT);
-
-          // Piso sólido
           const gFloor = new THREE.ExtrudeGeometry(shape, { depth: floorT, bevelEnabled: false, curveSegments: 14 });
-          gFloor.translate(0, 0, -extH * 0.5);
-          geoms.push(orientToPlane(gFloor));
-
-          // Pared hueca (si el perfil permite inset limpio)
+          gFloor.translate(0, 0, -extH * 0.5); geoms.push(orient(gFloor));
           const wallShape = buildPathFromPts(aPts, uc, vc, false, true);
           const canInset = (aEnt.kind === "rect" && (Number(aEnt.w) || 20) > wall * 2.5 && (Number(aEnt.h) || 20) > wall * 2.5)
             || ((aEnt.kind === "circle" || aEnt.kind === "polygon") && (Number(aEnt.diam) || 16) > wall * 2.5);
           if (wallShape && canInset && shape.holes.length === 0) {
-            const innerPts = sample2DEntityPoints(aEnt, offsetMm - wall);
-            const inHole = buildPathFromPts(innerPts, uc, vc, true, false);
+            const inHole = buildPathFromPts(sample2DEntityPoints(aEnt, offsetMm - wall), uc, vc, true, false);
             if (inHole) wallShape.holes.push(inHole);
-          } else if (wallShape) {
-            for (const hp of shape.holes) wallShape.holes.push(hp);
-          }
-          const gWall = new THREE.ExtrudeGeometry(wallShape || shape, { depth: wallH, bevelEnabled: false, curveSegments: 14 });
-          gWall.translate(0, 0, -extH * 0.5 + floorT);
-          geoms.push(orientToPlane(gWall));
+          } else if (wallShape) { for (const hp of shape.holes) wallShape.holes.push(hp); }
+          const gWall = new THREE.ExtrudeGeometry(wallShape || shape, { depth: Math.max(0.5, extH - floorT), bevelEnabled: false, curveSegments: 14 });
+          gWall.translate(0, 0, -extH * 0.5 + floorT); geoms.push(orient(gWall));
         } else {
           const useBev = chamfer > 0.15 && Math.abs(taperDeg) < 0.5 && mode === "extrude";
           const depthUse = useBev ? Math.max(0.4, extH - chamfer * 2) : extH;
-          const g = new THREE.ExtrudeGeometry(shape, {
-            depth: depthUse,
-            bevelEnabled: useBev,
-            bevelThickness: chamfer,
-            bevelSize: chamfer,
-            bevelSegments: 1,
-            curveSegments: 14,
-          });
+          const g = new THREE.ExtrudeGeometry(shape, { depth: depthUse, bevelEnabled: useBev, bevelThickness: chamfer, bevelSize: chamfer, bevelSegments: 1, curveSegments: 14 });
           g.translate(0, 0, -depthUse * 0.5);
-
-          // Aplicar Taper o Loft progresivo sobre los vértices de ExtrudeGeometry
           if (mode === "loft" && Math.abs(topScale - 1.0) > 0.01) {
             const pos = g.attributes.position;
             for (let i = 0; i < pos.count; i++) {
-              const z = pos.getZ(i);
-              const frac = Math.max(0, Math.min(1, (z + extH * 0.5) / extH));
+              const frac = Math.max(0, Math.min(1, (pos.getZ(i) + extH * 0.5) / extH));
               const sc = 1.0 + (topScale - 1.0) * frac;
               pos.setXY(i, pos.getX(i) * sc, pos.getY(i) * sc);
             }
-            pos.needsUpdate = true;
-            g.computeVertexNormals();
+            pos.needsUpdate = true; g.computeVertexNormals();
           } else if (mode === "extrude" && Math.abs(taperDeg) > 0.5) {
-            const pos = g.attributes.position;
-            const tanT = Math.tan((taperDeg * Math.PI) / 180);
+            const pos = g.attributes.position, tanT = Math.tan((taperDeg * Math.PI) / 180);
             for (let i = 0; i < pos.count; i++) {
-              const x = pos.getX(i);
-              const y = pos.getY(i);
-              const z = pos.getZ(i);
-              const frac = Math.max(0, Math.min(1, (z + extH * 0.5) / extH));
-              const dist = Math.hypot(x, y);
-              if (dist > 0.2) {
-                const shift = frac * extH * tanT;
-                const sc = Math.max(0.15, (dist + shift) / dist);
-                pos.setXY(i, x * sc, y * sc);
-              }
+              const x = pos.getX(i), y = pos.getY(i), dist = Math.hypot(x, y);
+              const frac = Math.max(0, Math.min(1, (pos.getZ(i) + extH * 0.5) / extH));
+              if (dist > 0.2) { const sc = Math.max(0.15, (dist + frac * extH * tanT) / dist); pos.setXY(i, x * sc, y * sc); }
             }
-            pos.needsUpdate = true;
-            g.computeVertexNormals();
+            pos.needsUpdate = true; g.computeVertexNormals();
           }
-
-          geoms.push(orientToPlane(g));
+          geoms.push(orient(g));
         }
       }
       return mergeSimpleGeometries(geoms);
-    }
-    if (f.type === "sketch") {
-      const pts = Array.isArray(f.points) && f.points.length >= 3 ? f.points : [[0, 0], [30, 0], [30, 20], [0, 20]];
-      const xs = pts.map((p) => Number(p[0]) || 0);
-      const ys = pts.map((p) => Number(p[1]) || 0);
-      const cx = 0.5 * (Math.min(...xs) + Math.max(...xs));
-      const cy = 0.5 * (Math.min(...ys) + Math.max(...ys));
-      const sh = new THREE.Shape();
-      pts.forEach((p, idx) => {
-        const px = (Number(p[0]) || 0) - cx;
-        const py = (Number(p[1]) || 0) - cy;
-        if (idx === 0) sh.moveTo(px, py);
-        else sh.lineTo(px, py);
-      });
-      sh.closePath();
-      const g = new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false });
-      g.translate(0, 0, -h * 0.5);
-      g.rotateX(-Math.PI / 2);
-      return g;
     }
     return new THREE.BoxGeometry(20, 10, 20);
   }
 
   // =========================================================================
-  // ACCIONES FUSION 360 SOBRE PERFILES DE BOCETO Y CARAS 3D SELECCIONADAS
+  // APLICAR EXTENT TYPE FUSION 360 (DISTANCIA / HASTA OBJETO / TODO / SIMÉTRICO)
+  // =========================================================================
+  function applyExtrudeExtent(f) {
+    if (!f || f.type !== "sketch_feature") return;
+    const ext = String(f.extent_type || "distance");
+    const plane = String(f.plane || "XY").toUpperCase();
+    if (ext === "all") {
+      const gb = getGlobalBoundsCad(f.id);
+      if (plane === "XY") {
+        f.h = Math.max(4, r1((gb.maxZ - gb.minZ) + 4));
+        f.z = r1(gb.minZ - 2);
+      } else if (plane === "XZ") {
+        f.h = Math.max(4, r1((gb.maxY - gb.minY) + 4));
+        f.y = r1(0.5 * (gb.minY + gb.maxY));
+      } else {
+        f.h = Math.max(4, r1((gb.maxX - gb.minX) + 4));
+        f.x = r1(0.5 * (gb.minX + gb.maxX));
+      }
+    } else if (ext === "to_object" && f.extent_target_id) {
+      const target = st.features.find((x) => x.id === f.extent_target_id);
+      if (target) {
+        const tb = featureBoundsCad(target);
+        if (plane === "XY") {
+          const z0 = Number(f.z) || 0;
+          const dist = Math.abs(tb.maxZ - z0) > 0.5 ? tb.maxZ - z0 : tb.minZ - z0;
+          if (dist >= 0.8) f.h = r1(dist);
+          else { f.z = r1(tb.minZ); f.h = Math.max(2, r1(Math.abs(z0 - tb.minZ))); }
+        } else if (plane === "XZ") {
+          f.h = Math.max(2, r1(Math.abs(tb.maxY - (Number(f.y) || 0)) || 12));
+        } else {
+          f.h = Math.max(2, r1(Math.abs(tb.maxX - (Number(f.x) || 0)) || 12));
+        }
+      }
+    }
+  }
+
+  // =========================================================================
+  // FLECHA 3D INTERACTIVA DE EXTRUSIÓN (GIZMO ARRASTRABLE ESTILO FUSION 360)
+  // =========================================================================
+  function rebuildExtrudeArrowGizmo() {
+    clearGroup(extrudeArrowGroup);
+    arrowPickMeshes.length = 0;
+    if (!extrudeArrowGroup || st.viewMode !== "design") return;
+    const f = st.features.find((x) => x.id === st.selectedId);
+    if (!f || f.visible === false) return;
+    if (!getActiveTimelineFeatures().some((x) => x.id === f.id)) return;
+    const isExtrudable =
+      (f.type === "sketch_feature" && ["extrude", "shell", "loft"].includes(String(f.mode_3d || "extrude").toLowerCase())) ||
+      ["box", "cylinder", "tube", "cone"].includes(f.type);
+    if (!isExtrudable) return;
+
+    const plane = f.type === "sketch_feature" ? String(f.plane || "XY").toUpperCase() : "XY";
+    const b = featureBoundsCad(f);
+    const isCut = f.op === "cut";
+    const col = isCut ? 0xe11d48 : 0x2563eb;
+
+    // Origen y dirección de la flecha en espacio Three.js Y-up
+    let anchorThree, dirThree;
+    if (plane === "XZ") {
+      anchorThree = new THREE.Vector3(0.5 * (b.minX + b.maxX), 0.5 * (b.minZ + b.maxZ), -b.maxY);
+      dirThree = new THREE.Vector3(0, 0, -1);
+    } else if (plane === "YZ") {
+      anchorThree = new THREE.Vector3(b.maxX, 0.5 * (b.minZ + b.maxZ), -0.5 * (b.minY + b.maxY));
+      dirThree = new THREE.Vector3(1, 0, 0);
+    } else {
+      anchorThree = new THREE.Vector3(0.5 * (b.minX + b.maxX), b.maxZ, -0.5 * (b.minY + b.maxY));
+      dirThree = new THREE.Vector3(0, 1, 0);
+    }
+
+    const holder = new THREE.Group();
+    holder.position.copy(anchorThree);
+    const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dirThree);
+    holder.quaternion.copy(quat);
+
+    const shaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.1, 1.1, 16, 12),
+      new THREE.MeshBasicMaterial({ color: col })
+    );
+    shaft.position.y = 8;
+    const tip = new THREE.Mesh(
+      new THREE.ConeGeometry(3.4, 8.5, 16),
+      new THREE.MeshBasicMaterial({ color: col })
+    );
+    tip.position.y = 19;
+    // Zona táctil amplia invisible para arrastrar con facilidad
+    const grab = new THREE.Mesh(
+      new THREE.CylinderGeometry(5.5, 5.5, 26, 12),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false })
+    );
+    grab.position.y = 13;
+    grab.userData = { pickKind: "extrude_arrow", featureId: f.id, plane, anchorThree, dirThree };
+    tip.userData = grab.userData;
+    shaft.userData = grab.userData;
+
+    holder.add(shaft, tip, grab);
+    extrudeArrowGroup.add(holder);
+    arrowPickMeshes.push(grab, tip, shaft);
+  }
+
+  // =========================================================================
+  // PLANOS DE ORIGEN (PICKER AL CREAR BOCETO) Y PLANOS DE CONSTRUCCIÓN
+  // =========================================================================
+  function rebuildOriginAndConstructPlanes() {
+    clearGroup(originPlanesGroup);
+    clearGroup(constructPlanesGroup);
+    planePickMeshes.length = 0;
+
+    // 1) Planos de Origen XY, XZ, YZ (visibles cuando st.pickingSketchPlane o st.showOrigin)
+    if (originPlanesGroup && (st.pickingSketchPlane || st.showOrigin)) {
+      const sz = st.pickingSketchPlane ? 52 : 24;
+      const op = st.pickingSketchPlane ? 0.34 : 0.10;
+      const defs = [
+        { plane: "XY", rot: [-Math.PI / 2, 0, 0], pos: [sz * 0.5, 0.08, -sz * 0.5], col: 0xf97316 },
+        { plane: "XZ", rot: [0, 0, 0], pos: [sz * 0.5, sz * 0.5, 0], col: 0x3b82f6 },
+        { plane: "YZ", rot: [0, Math.PI / 2, 0], pos: [0, sz * 0.5, -sz * 0.5], col: 0x16a34a },
+      ];
+      for (const d of defs) {
+        const g = new THREE.PlaneGeometry(sz, sz);
+        const m = new THREE.Mesh(
+          g,
+          new THREE.MeshBasicMaterial({ color: d.col, transparent: true, opacity: op, side: THREE.DoubleSide, depthWrite: false })
+        );
+        m.rotation.set(...d.rot);
+        m.position.set(...d.pos);
+        const ed = new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({ color: d.col }));
+        m.add(ed);
+        m.userData = { pickKind: "origin_plane", plane: d.plane, offset: 0 };
+        originPlanesGroup.add(m);
+        if (st.pickingSketchPlane) planePickMeshes.push(m);
+      }
+    }
+
+    // 2) Planos de Construcción creados por el usuario (Offset Plane / Midplane)
+    if (constructPlanesGroup) {
+      for (const cp of st.constructionPlanes) {
+        if (cp.visible === false) continue;
+        const g = new THREE.PlaneGeometry(76, 76);
+        const m = new THREE.Mesh(
+          g,
+          new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: st.pickingSketchPlane ? 0.38 : 0.18, side: THREE.DoubleSide, depthWrite: false })
+        );
+        if (cp.basePlane === "XZ") { m.position.set(0, 20, -(Number(cp.offset) || 0)); }
+        else if (cp.basePlane === "YZ") { m.rotation.y = Math.PI / 2; m.position.set(Number(cp.offset) || 0, 20, 0); }
+        else { m.rotation.x = -Math.PI / 2; m.position.set(0, Number(cp.offset) || 0, 0); }
+        m.add(new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({ color: 0xea580c })));
+        m.userData = { pickKind: "construct_plane", plane: cp.basePlane, offset: Number(cp.offset) || 0, planeId: cp.id, name: cp.name };
+        constructPlanesGroup.add(m);
+        planePickMeshes.push(m);
+      }
+    }
+  }
+
+  function updateSectionClipping() {
+    if (!renderer) return;
+    if (!st.section.enabled) {
+      renderer.localClippingEnabled = false;
+      sectionPlane = null;
+      if (designGroup) designGroup.traverse((o) => { if (o.material) o.material.clippingPlanes = []; });
+      if (csgMesh && csgMesh.material) csgMesh.material.clippingPlanes = [];
+      return;
+    }
+    renderer.localClippingEnabled = true;
+    const p = Number(st.section.pos) || 0;
+    // Convertir plano CAD -> Three.js Y-up: X->X, Y->-Z, Z->Y
+    if (st.section.axis === "X") sectionPlane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), p);
+    else if (st.section.axis === "Z") sectionPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), p);
+    else sectionPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -p);
+
+    if (designGroup) designGroup.traverse((o) => { if (o.material) o.material.clippingPlanes = [sectionPlane]; });
+    if (csgMesh && csgMesh.material) csgMesh.material.clippingPlanes = [sectionPlane];
+  }
+
+  function rebuildMeasureOverlay() {
+    clearGroup(measureGroup);
+    if (!measureGroup || !st.measurePts.length) return;
+    for (const mp of st.measurePts) {
+      const dot = new THREE.Mesh(
+        new THREE.SphereGeometry(1.8, 14, 14),
+        new THREE.MeshBasicMaterial({ color: 0xf59e0b })
+      );
+      dot.position.copy(mp.three);
+      measureGroup.add(dot);
+    }
+    if (st.measurePts.length >= 2) {
+      const g = new THREE.BufferGeometry().setFromPoints([st.measurePts[0].three, st.measurePts[1].three]);
+      const line = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0x0ea5e9 }));
+      measureGroup.add(line);
+    }
+  }
+
+  // =========================================================================
+  // ACCIONES FUSION 360 SOBRE PERFILES DE BOCETO Y CARAS 3D (¡FORMA EXACTA!)
   // =========================================================================
   function createOperationFromSketchProfile(sketchFeat, mode3d, opType = "join", profileIdx = -1) {
     if (!sketchFeat) return;
@@ -799,45 +1089,41 @@ export function createCadStudio({
     else if (plane === "YZ") { dy = res.dU; dz = res.dV; }
 
     const modeLabels = {
-      extrude: opType === "cut" ? L("Corte Extruido", "Extrude Cut") : L("Extruir", "Extrude"),
+      extrude: opType === "cut" ? L("Corte Extruido", "Extrude Cut") : L("Extrusión", "Extrude"),
       revolve: L("Revolución", "Revolve"),
       shell: L("Vaciado (Shell)", "Shell"),
       loft: L("Transición (Loft)", "Loft"),
     };
     const count = st.features.length + 1;
     const newOp = {
-      id: uid(),
-      type: "sketch_feature",
-      source_sketch_id: sketchFeat.id,
-      profile_idx: profileIdx,
-      name: `${modeLabels[mode3d] || "Extruir"} ${count}`,
-      op: opType,
-      plane,
-      mode_3d: mode3d,
+      id: uid(), type: "sketch_feature", source_sketch_id: sketchFeat.id, profile_idx: profileIdx,
+      name: `${modeLabels[mode3d] || "Extrusión"} ${count}`,
+      op: opType, plane, mode_3d: mode3d, extent_type: "distance", symmetric: false,
       h: mode3d === "shell" || mode3d === "loft" ? 20 : 10,
-      taper_deg: 0,
-      chamfer_mm: 0,
-      offset_mm: 0,
-      revolve_deg: 360,
-      wall_mm: 2.6,
-      floor_mm: 2.4,
-      top_scale: 0.65,
+      taper_deg: 0, chamfer_mm: 0, offset_mm: 0, revolve_deg: 360, wall_mm: 2.6, floor_mm: 2.4, top_scale: 0.65,
       x: r1((Number(sketchFeat.x) || 0) + dx),
       y: r1((Number(sketchFeat.y) || 0) + dy),
       z: r1((Number(sketchFeat.z) || 0) + dz - (opType === "cut" && plane === "XY" ? 8 : 0)),
-      rx: Number(sketchFeat.rx) || 0,
-      ry: Number(sketchFeat.ry) || 0,
-      rz: Number(sketchFeat.rz) || 0,
-      spool: Number(sketchFeat.spool) || 1,
-      smooth: 0,
-      visible: true,
-      entities: res.entities,
+      rx: Number(sketchFeat.rx) || 0, ry: Number(sketchFeat.ry) || 0, rz: Number(sketchFeat.rz) || 0,
+      spool: Number(sketchFeat.spool) || 1, smooth: 0, visible: true, entities: res.entities,
     };
     insertFeatureAtTimeline(newOp);
     renderFeatureTreeAndInspector();
     rebuildLive3DPrimitives();
     updateSelectionBanner();
-    showToast(`✅ ${newOp.name} ${L("creado en la Línea de Tiempo", "added to Timeline")}`, 2400);
+    showToast(L(`✅ ${newOp.name} · Arrastra la flecha azul/roja en 3D o ajusta los mm`, `✅ ${newOp.name} · Drag the 3D arrow or enter exact mm`), 3000);
+  }
+
+  function sketchOnPlaneOrOffset(plane = "XY", offset = 0, label = null) {
+    const nf = makeDefaultFeature("sketch_feature");
+    nf.plane = plane;
+    nf.mode_3d = "sketch_only";
+    if (plane === "XY") nf.z = r1(offset);
+    else if (plane === "XZ") nf.y = r1(offset);
+    else nf.x = r1(offset);
+    if (label) nf.name = L(`Boceto en ${label}`, `Sketch on ${label}`);
+    insertFeatureAtTimeline(nf);
+    openSketchEditorFor(nf, true);
   }
 
   function sketchOnSelectedFace() {
@@ -854,83 +1140,115 @@ export function createCadStudio({
     openSketchEditorFor(nf, true);
   }
 
+  /**
+   * ¡EXTRUIR CARA SIGUIENDO LA FORMA EXACTA DE LA CARA (redonda -> redonda, anillo -> anillo, ranurada -> ranurada)!
+   */
   function extrudeSelectedFace(isCut = false) {
     const face = st.selectedFace;
     if (!face) return;
     const parent = st.features.find((x) => x.id === face.featureId);
-    const dist = 8;
+    const dist = 10;
     const count = st.features.length + 1;
     const op = isCut ? "cut" : "join";
-    const scale = isCut ? 0.62 : 0.98;
     const base = {
-      id: uid(),
-      op,
-      rx: 0, ry: 0, rz: 0,
-      spool: parent ? parent.spool || 1 : 1,
-      smooth: 0,
-      visible: true,
+      id: uid(), op, rx: 0, ry: 0, rz: 0, spool: parent ? parent.spool || 1 : 1, smooth: 0, visible: true,
     };
-    let nf;
-    if (face.plane === "XY") {
-      const w = Math.max(4, r1(face.spanCad.x * scale));
-      const d = Math.max(4, r1(face.spanCad.y * scale));
+    let nf = null;
+
+    // 1) Si la cara pertenece a un sketch_feature en el mismo plano (ej. anillo circular, placa redondeada con ranuras!)
+    //    -> ¡Clonar las entidades exactas del boceto! Así una cara redonda extruye REDONDA!
+    if (parent && parent.type === "sketch_feature" && String(parent.plane || "XY").toUpperCase() === face.plane && (parent.entities || []).length) {
+      const entsCopy = deepClone(parent.entities);
+      const plane = face.plane;
+      let fx = Number(parent.x) || 0, fy = Number(parent.y) || 0, fz = Number(parent.z) || 0;
+      if (plane === "XY") {
+        const dirZ = (isCut ? -1 : 1) * (face.normalCad.z >= 0 ? 1 : -1);
+        fz = dirZ > 0 ? r1(face.centerCad.z - 0.15) : r1(face.centerCad.z - dist + 0.15);
+      } else if (plane === "XZ") {
+        const dirY = (isCut ? -1 : 1) * (face.normalCad.y >= 0 ? 1 : -1);
+        fy = r1(face.centerCad.y + dirY * (dist * 0.5 - 0.15));
+      } else {
+        const dirX = (isCut ? -1 : 1) * (face.normalCad.x >= 0 ? 1 : -1);
+        fx = r1(face.centerCad.x + dirX * (dist * 0.5 - 0.15));
+      }
+      nf = {
+        ...base, type: "sketch_feature", plane, mode_3d: "extrude", extent_type: "distance",
+        name: isCut ? L(`Corte Cara ${count}`, `Cut Face ${count}`) : L(`Extrusión Cara ${count}`, `Extrude Face ${count}`),
+        h: dist, taper_deg: 0, chamfer_mm: 0, offset_mm: isCut ? -1.5 : 0,
+        x: fx, y: fy, z: fz, entities: entsCopy,
+      };
+    } else if (parent && (parent.type === "cylinder" || parent.type === "tube" || parent.type === "cone") && face.plane === "XY") {
+      // 2) Cilindro / Tubo / Cono -> extruir redondo o tubo exacto!
       const dirZ = (isCut ? -1 : 1) * (face.normalCad.z >= 0 ? 1 : -1);
       const zPos = dirZ > 0 ? r1(face.centerCad.z - 0.15) : r1(face.centerCad.z - dist + 0.15);
-      if (parent && (parent.type === "cylinder" || parent.type === "tube") && !isCut) {
-        nf = { ...base, type: "cylinder", name: L(`Extruir Cara ${count}`, `Extrude Face ${count}`), diam: Math.max(4, r1(face.spanCad.x)), h: dist, sides: parent.sides || 0, x: r1(face.centerCad.x), y: r1(face.centerCad.y), z: zPos };
+      if (parent.type === "tube" && !isCut) {
+        nf = { ...base, type: "tube", name: L(`Extrusión Tubo ${count}`, `Extrude Tube ${count}`), outer_diam: Number(parent.outer_diam) || r1(face.spanCad.x), inner_diam: Number(parent.inner_diam) || r1(face.spanCad.x * 0.6), h: dist, x: r1(face.centerCad.x), y: r1(face.centerCad.y), z: zPos };
       } else {
-        nf = { ...base, type: "box", name: isCut ? L(`Corte en Cara ${count}`, `Face Cut ${count}`) : L(`Extruir Cara ${count}`, `Extrude Face ${count}`), w, d, h: dist, fillet: Math.min(2, w * 0.15, d * 0.15), x: r1(face.centerCad.x), y: r1(face.centerCad.y), z: zPos };
+        const diam = Math.max(4, r1(face.spanCad.x * (isCut ? 0.65 : 1.0)));
+        nf = { ...base, type: "cylinder", name: isCut ? L(`Corte Circular ${count}`, `Round Cut ${count}`) : L(`Extrusión Circular ${count}`, `Round Extrude ${count}`), diam, h: dist, sides: parent.sides || 0, x: r1(face.centerCad.x), y: r1(face.centerCad.y), z: zPos };
       }
-    } else if (face.plane === "XZ") {
-      const w = Math.max(4, r1(face.spanCad.x * scale));
-      const h = Math.max(4, r1(face.spanCad.z * scale));
-      const dirY = (isCut ? -1 : 1) * (face.normalCad.y >= 0 ? 1 : -1);
-      const yPos = r1(face.centerCad.y + dirY * (dist * 0.5 - 0.15));
-      const zPos = r1(face.centerCad.z - h * 0.5);
-      nf = { ...base, type: "box", name: isCut ? L(`Corte Frontal ${count}`, `Front Cut ${count}`) : L(`Extruir Cara ${count}`, `Extrude Face ${count}`), w, d: dist, h, fillet: 0, x: r1(face.centerCad.x), y: yPos, z: zPos };
+    } else if (face.boundaryLoops && face.boundaryLoops.length > 0 && !isCut) {
+      // 3) Frontera exacta de la cara clicada (polígono exacto + huecos exactos!)
+      const ents = face.boundaryLoops.map((lp, idx) => ({
+        id: uid("e"), kind: "polyline", role: idx === 0 ? "add" : "hole", points: lp.points,
+      }));
+      let fx = r1(face.centerCad.x), fy = r1(face.centerCad.y), fz = r1(face.boundsCad.minZ);
+      if (face.plane === "XY") {
+        const dirZ = face.normalCad.z >= 0 ? 1 : -1;
+        fz = dirZ > 0 ? r1(face.centerCad.z - 0.15) : r1(face.centerCad.z - dist + 0.15);
+      } else if (face.plane === "XZ") {
+        const dirY = face.normalCad.y >= 0 ? 1 : -1;
+        fy = r1(face.centerCad.y + dirY * (dist * 0.5 - 0.15));
+      } else {
+        const dirX = face.normalCad.x >= 0 ? 1 : -1;
+        fx = r1(face.centerCad.x + dirX * (dist * 0.5 - 0.15));
+      }
+      nf = {
+        ...base, type: "sketch_feature", plane: face.plane, mode_3d: "extrude", extent_type: "distance",
+        name: L(`Extrusión Cara ${count}`, `Extrude Face ${count}`),
+        h: dist, taper_deg: 0, chamfer_mm: 0, offset_mm: 0, x: fx, y: fy, z: fz, entities: ents,
+      };
     } else {
-      const d = Math.max(4, r1(face.spanCad.y * scale));
-      const h = Math.max(4, r1(face.spanCad.z * scale));
-      const dirX = (isCut ? -1 : 1) * (face.normalCad.x >= 0 ? 1 : -1);
-      const xPos = r1(face.centerCad.x + dirX * (dist * 0.5 - 0.15));
-      const zPos = r1(face.centerCad.z - h * 0.5);
-      nf = { ...base, type: "box", name: isCut ? L(`Corte Lateral ${count}`, `Side Cut ${count}`) : L(`Extruir Cara ${count}`, `Extrude Face ${count}`), w: dist, d, h, fillet: 0, x: xPos, y: r1(face.centerCad.y), z: zPos };
+      // Respaldo para corte rectangular en cara plana
+      const scale = isCut ? 0.62 : 0.98;
+      if (face.plane === "XY") {
+        const w = Math.max(4, r1(face.spanCad.x * scale)), d = Math.max(4, r1(face.spanCad.y * scale));
+        const dirZ = (isCut ? -1 : 1) * (face.normalCad.z >= 0 ? 1 : -1);
+        nf = { ...base, type: "box", name: L(`Corte Cara ${count}`, `Face Cut ${count}`), w, d, h: dist, fillet: 0, x: r1(face.centerCad.x), y: r1(face.centerCad.y), z: dirZ > 0 ? r1(face.centerCad.z - 0.15) : r1(face.centerCad.z - dist + 0.15) };
+      } else if (face.plane === "XZ") {
+        const w = Math.max(4, r1(face.spanCad.x * scale)), h = Math.max(4, r1(face.spanCad.z * scale));
+        const dirY = (isCut ? -1 : 1) * (face.normalCad.y >= 0 ? 1 : -1);
+        nf = { ...base, type: "box", name: L(`Corte Frontal ${count}`, `Front Cut ${count}`), w, d: dist, h, fillet: 0, x: r1(face.centerCad.x), y: r1(face.centerCad.y + dirY * (dist * 0.5 - 0.15)), z: r1(face.centerCad.z - h * 0.5) };
+      } else {
+        const d = Math.max(4, r1(face.spanCad.y * scale)), h = Math.max(4, r1(face.spanCad.z * scale));
+        const dirX = (isCut ? -1 : 1) * (face.normalCad.x >= 0 ? 1 : -1);
+        nf = { ...base, type: "box", name: L(`Corte Lateral ${count}`, `Side Cut ${count}`), w: dist, d, h, fillet: 0, x: r1(face.centerCad.x + dirX * (dist * 0.5 - 0.15)), y: r1(face.centerCad.y), z: r1(face.centerCad.z - h * 0.5) };
+      }
     }
+
     insertFeatureAtTimeline(nf);
     renderFeatureTreeAndInspector();
     rebuildLive3DPrimitives();
     updateSelectionBanner();
-    showToast(`✅ ${nf.name} ${L("agregado (ajusta mm a la derecha)", "added (tweak mm on the right)")}`, 2500);
+    showToast(L(`✅ ${nf.name} (siguiendo la forma exacta de la cara) · Arrastra la flecha 3D`, `✅ ${nf.name} (exact face contour) · Drag the 3D arrow`), 3000);
   }
 
   function holeOnSelectedFace() {
     const face = st.selectedFace;
     if (!face) return;
-    const h = 16;
-    const nf = makeDefaultFeature("screw_hole");
-    nf.h = h;
-    nf.x = r1(face.clickCad.x);
-    nf.y = r1(face.clickCad.y);
+    const h = 16, nf = makeDefaultFeature("screw_hole");
+    nf.h = h; nf.x = r1(face.clickCad.x); nf.y = r1(face.clickCad.y);
     if (face.plane === "XY") {
-      nf.rx = face.normalCad.z >= 0 ? 0 : 180;
-      nf.ry = 0;
+      nf.rx = face.normalCad.z >= 0 ? 0 : 180; nf.ry = 0;
       nf.z = face.normalCad.z >= 0 ? r1(face.centerCad.z - h + 2) : r1(face.centerCad.z - 2);
     } else if (face.plane === "XZ") {
-      nf.rx = face.normalCad.y >= 0 ? -90 : 90;
-      nf.ry = 0;
-      nf.y = r1(face.centerCad.y);
-      nf.z = r1(face.clickCad.z - h * 0.5);
+      nf.rx = face.normalCad.y >= 0 ? -90 : 90; nf.ry = 0; nf.y = r1(face.centerCad.y); nf.z = r1(face.clickCad.z - h * 0.5);
     } else {
-      nf.rx = 0;
-      nf.ry = face.normalCad.x >= 0 ? 90 : -90;
-      nf.x = r1(face.centerCad.x);
-      nf.z = r1(face.clickCad.z - h * 0.5);
+      nf.rx = 0; nf.ry = face.normalCad.x >= 0 ? 90 : -90; nf.x = r1(face.centerCad.x); nf.z = r1(face.clickCad.z - h * 0.5);
     }
     insertFeatureAtTimeline(nf);
-    renderFeatureTreeAndInspector();
-    rebuildLive3DPrimitives();
-    updateSelectionBanner();
-    showToast(L("🔩 Barreno M4 colocado perpendicular a la cara", "🔩 M4 Bolt Hole placed perpendicular to face"), 2600);
+    renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); updateSelectionBanner();
+    showToast(L("🔩 Barreno M4 colocado perpendicular a la cara", "🔩 M4 Hole placed on face"), 2400);
   }
 
   function shellSelectedFace() {
@@ -939,41 +1257,23 @@ export function createCadStudio({
     const parent = st.features.find((x) => x.id === face.featureId);
     if (!parent) return;
     if (parent.type === "sketch_feature") {
-      parent.mode_3d = "shell";
-      parent.wall_mm = parent.wall_mm || 2.6;
-      parent.floor_mm = parent.floor_mm || 2.4;
-      st.selectedFace = null;
-      renderFeatureTreeAndInspector();
-      rebuildLive3DPrimitives();
-      updateSelectionBanner();
-      showToast(L("📦 Carcasa hueca (Shell) aplicada al sólido", "📦 Hollow Shell applied to body"), 2400);
+      pushUndo3D();
+      parent.mode_3d = "shell"; parent.wall_mm = parent.wall_mm || 2.6; parent.floor_mm = parent.floor_mm || 2.4;
+      st.selectedFace = null; renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); updateSelectionBanner();
+      showToast(L("📦 Carcasa hueca (Shell) aplicada", "📦 Shell applied"), 2400);
       return;
     }
     if (parent.type === "box") {
       const wall = 2.6;
       const nf = {
-        id: uid(),
-        type: "box",
-        op: "cut",
-        name: L(`Vaciado ${parent.name}`, `Shell ${parent.name}`),
-        w: Math.max(2, r1((Number(parent.w) || 20) - wall * 2)),
-        d: Math.max(2, r1((Number(parent.d) || 20) - wall * 2)),
-        h: Math.max(2, Number(parent.h) || 12),
-        fillet: Math.max(0, (Number(parent.fillet) || 0) - 1),
-        x: Number(parent.x) || 0,
-        y: Number(parent.y) || 0,
-        z: r1((Number(parent.z) || 0) + 2.4),
-        rx: Number(parent.rx) || 0,
-        ry: Number(parent.ry) || 0,
-        rz: Number(parent.rz) || 0,
-        spool: 1,
-        visible: true,
+        id: uid(), type: "box", op: "cut", name: L(`Vaciado ${parent.name}`, `Shell ${parent.name}`),
+        w: Math.max(2, r1((Number(parent.w) || 20) - wall * 2)), d: Math.max(2, r1((Number(parent.d) || 20) - wall * 2)),
+        h: Math.max(2, Number(parent.h) || 12), fillet: Math.max(0, (Number(parent.fillet) || 0) - 1),
+        x: Number(parent.x) || 0, y: Number(parent.y) || 0, z: r1((Number(parent.z) || 0) + 2.4),
+        rx: Number(parent.rx) || 0, ry: Number(parent.ry) || 0, rz: Number(parent.rz) || 0, spool: 1, visible: true,
       };
-      insertFeatureAtTimeline(nf);
-      renderFeatureTreeAndInspector();
-      rebuildLive3DPrimitives();
-      updateSelectionBanner();
-      showToast(L("📦 Cavidad de vaciado (Shell 2.6 mm) creada", "📦 Shell cavity (2.6 mm wall) created"), 2500);
+      insertFeatureAtTimeline(nf); renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); updateSelectionBanner();
+      showToast(L("📦 Cavidad de vaciado creada", "📦 Shell cavity created"), 2400);
     }
   }
 
@@ -983,45 +1283,28 @@ export function createCadStudio({
     const nf = makeDefaultFeature("text");
     nf.w = Math.max(12, Math.min(80, r1(face.plane === "YZ" ? face.spanCad.y * 0.75 : face.spanCad.x * 0.75)));
     nf.d = Math.max(7, Math.min(26, r1(nf.w * 0.3)));
-    nf.h = 1.6;
-    nf.x = r1(face.centerCad.x);
-    nf.y = r1(face.centerCad.y);
-    if (face.plane === "XY") {
-      nf.z = r1(face.centerCad.z - 0.2);
-    } else if (face.plane === "XZ") {
-      nf.rx = 90;
-      nf.y = r1(face.centerCad.y + (face.normalCad.y >= 0 ? 0.6 : -0.6));
-      nf.z = r1(face.centerCad.z - nf.h * 0.5);
-    } else {
-      nf.ry = 90;
-      nf.x = r1(face.centerCad.x + (face.normalCad.x >= 0 ? 0.6 : -0.6));
-      nf.z = r1(face.centerCad.z - nf.h * 0.5);
-    }
-    insertFeatureAtTimeline(nf);
-    renderFeatureTreeAndInspector();
-    rebuildLive3DPrimitives();
-    updateSelectionBanner();
-    showToast(L("🔤 Texto 3D colocado sobre la cara seleccionada", "🔤 3D Text placed on selected face"), 2400);
+    nf.h = 1.6; nf.x = r1(face.centerCad.x); nf.y = r1(face.centerCad.y);
+    if (face.plane === "XY") nf.z = r1(face.centerCad.z - 0.2);
+    else if (face.plane === "XZ") { nf.rx = 90; nf.y = r1(face.centerCad.y + (face.normalCad.y >= 0 ? 0.6 : -0.6)); nf.z = r1(face.centerCad.z - nf.h * 0.5); }
+    else { nf.ry = 90; nf.x = r1(face.centerCad.x + (face.normalCad.x >= 0 ? 0.6 : -0.6)); nf.z = r1(face.centerCad.z - nf.h * 0.5); }
+    insertFeatureAtTimeline(nf); renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); updateSelectionBanner();
   }
 
   function selectPlanarFaceFromHit(hit) {
     clearFaceHighlight();
-    const mesh = hit.object;
-    const fid = mesh.userData.featureId;
+    const mesh = hit.object, fid = mesh.userData.featureId;
     if (!hit.face || !mesh.geometry) return;
     mesh.updateWorldMatrix(true, false);
 
     const nWorld = hit.face.normal.clone().transformDirection(mesh.matrixWorld).normalize();
     const dWorld = nWorld.dot(hit.point);
-    const geom = mesh.geometry;
-    const pos = geom.attributes.position;
-    const idxAttr = geom.index;
+    const geom = mesh.geometry, pos = geom.attributes.position, idxAttr = geom.index;
     const triCount = idxAttr ? idxAttr.count / 3 : pos.count / 3;
 
-    const hlVerts = [];
+    const hlVerts = [], cadTris = [];
     const va = new THREE.Vector3(), vb = new THREE.Vector3(), vc = new THREE.Vector3();
     const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), tn = new THREE.Vector3(), tc = new THREE.Vector3();
-    let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, minZ = 1e9, maxZ = -1e9;
+    let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, minZ = 1e9, maxZ = -1e9, faceArea = 0;
 
     for (let t = 0; t < triCount; t++) {
       const i0 = idxAttr ? idxAttr.getX(t * 3) : t * 3;
@@ -1030,16 +1313,18 @@ export function createCadStudio({
       va.fromBufferAttribute(pos, i0).applyMatrix4(mesh.matrixWorld);
       vb.fromBufferAttribute(pos, i1).applyMatrix4(mesh.matrixWorld);
       vc.fromBufferAttribute(pos, i2).applyMatrix4(mesh.matrixWorld);
-      e1.subVectors(vb, va);
-      e2.subVectors(vc, va);
-      tn.crossVectors(e1, e2).normalize();
+      e1.subVectors(vb, va); e2.subVectors(vc, va);
+      tn.crossVectors(e1, e2);
+      const area2 = tn.length();
+      if (area2 < 1e-6) continue;
+      tn.divideScalar(area2);
       if (tn.dot(nWorld) < 0.95) continue;
       tc.copy(va).add(vb).add(vc).multiplyScalar(1 / 3);
       if (Math.abs(tc.dot(nWorld) - dWorld) > 0.4) continue;
-
+      faceArea += area2 * 0.5;
+      cadTris.push([[va.x, -va.z, va.y], [vb.x, -vb.z, vb.y], [vc.x, -vc.z, vc.y]]);
       for (const v of [va, vb, vc]) {
         hlVerts.push(v.x + nWorld.x * 0.1, v.y + nWorld.y * 0.1, v.z + nWorld.z * 0.1);
-        // Convertir Three.js Y-up -> CAD Z-up (cx = x, cy = -z, cz = y)
         const cx = v.x, cy = -v.z, cz = v.y;
         if (cx < minX) minX = cx; if (cx > maxX) maxX = cx;
         if (cy < minY) minY = cy; if (cy > maxY) maxY = cy;
@@ -1051,55 +1336,32 @@ export function createCadStudio({
       const hlGeom = new THREE.BufferGeometry();
       hlGeom.setAttribute("position", new THREE.Float32BufferAttribute(hlVerts, 3));
       hlGeom.computeVertexNormals();
-      faceHighlightMesh = new THREE.Mesh(
-        hlGeom,
-        new THREE.MeshBasicMaterial({
-          color: 0x2563eb,
-          transparent: true,
-          opacity: 0.42,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        })
-      );
+      faceHighlightMesh = new THREE.Mesh(hlGeom, new THREE.MeshBasicMaterial({ color: 0x2563eb, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false }));
       scene.add(faceHighlightMesh);
-      const edg = new THREE.EdgesGeometry(hlGeom, 20);
-      faceHighlightEdges = new THREE.LineSegments(edg, new THREE.LineBasicMaterial({ color: 0x38bdf8 }));
+      faceHighlightEdges = new THREE.LineSegments(new THREE.EdgesGeometry(hlGeom, 20), new THREE.LineBasicMaterial({ color: 0x38bdf8 }));
       scene.add(faceHighlightEdges);
     }
 
     const nCad = { x: nWorld.x, y: -nWorld.z, z: nWorld.y };
     const clickCad = { x: hit.point.x, y: -hit.point.z, z: hit.point.y };
-    if (minX > maxX) {
-      minX = clickCad.x - 10; maxX = clickCad.x + 10;
-      minY = clickCad.y - 10; maxY = clickCad.y + 10;
-      minZ = clickCad.z - 5; maxZ = clickCad.z + 5;
-    }
+    if (minX > maxX) { minX = clickCad.x - 10; maxX = clickCad.x + 10; minY = clickCad.y - 10; maxY = clickCad.y + 10; minZ = clickCad.z - 5; maxZ = clickCad.z + 5; }
     let plane = "XY", label = L("Cara Superior (+Z)", "Top Face (+Z)");
-    if (Math.abs(nCad.z) >= 0.85) {
-      plane = "XY";
-      label = nCad.z >= 0 ? L("Cara Superior (+Z)", "Top Face (+Z)") : L("Cara Inferior (-Z)", "Bottom Face (-Z)");
-    } else if (Math.abs(nCad.y) >= 0.85) {
-      plane = "XZ";
-      label = nCad.y >= 0 ? L("Cara Trasera (+Y)", "Back Face (+Y)") : L("Cara Frontal (-Y)", "Front Face (-Y)");
-    } else if (Math.abs(nCad.x) >= 0.85) {
-      plane = "YZ";
-      label = nCad.x >= 0 ? L("Cara Derecha (+X)", "Right Face (+X)") : L("Cara Izquierda (-X)", "Left Face (-X)");
-    } else {
-      plane = "XY";
-      label = L("Cara Inclinada", "Angled Face");
-    }
+    if (Math.abs(nCad.z) >= 0.85) { plane = "XY"; label = nCad.z >= 0 ? L("Cara Superior (+Z)", "Top Face (+Z)") : L("Cara Inferior (-Z)", "Bottom Face (-Z)"); }
+    else if (Math.abs(nCad.y) >= 0.85) { plane = "XZ"; label = nCad.y >= 0 ? L("Cara Trasera (+Y)", "Back Face (+Y)") : L("Cara Frontal (-Y)", "Front Face (-Y)"); }
+    else if (Math.abs(nCad.x) >= 0.85) { plane = "YZ"; label = nCad.x >= 0 ? L("Cara Derecha (+X)", "Right Face (+X)") : L("Cara Izquierda (-X)", "Left Face (-X)"); }
+    else { plane = "XY"; label = L("Cara Inclinada", "Angled Face"); }
+
+    const centerCad = { x: 0.5 * (minX + maxX), y: 0.5 * (minY + maxY), z: 0.5 * (minZ + maxZ) };
+    const boundaryLoops = extractPlanarFaceBoundaryLoops(cadTris, plane, centerCad);
 
     st.selectedId = fid;
     st.selectedProfile = null;
     st.selectedFace = {
-      featureId: fid,
-      label,
-      plane,
-      normalCad: nCad,
-      clickCad,
-      centerCad: { x: 0.5 * (minX + maxX), y: 0.5 * (minY + maxY), z: 0.5 * (minZ + maxZ) },
+      featureId: fid, label, plane, normalCad: nCad, clickCad, centerCad,
       spanCad: { x: maxX - minX, y: maxY - minY, z: maxZ - minZ },
       boundsCad: { minX, maxX, minY, maxY, minZ, maxZ },
+      areaMm2: Math.round(faceArea * 10) / 10,
+      boundaryLoops,
     };
   }
 
@@ -1108,18 +1370,59 @@ export function createCadStudio({
     const bar = hostEl.querySelector("#f360-sel-actions");
     if (!bar) return;
 
+    // 1) Modo Selector de Plano/Cara para Nuevo Boceto (estilo Fusion 360!)
+    if (st.pickingSketchPlane) {
+      bar.classList.remove("hidden");
+      bar.innerHTML = `
+        <span class="f360-sel-tag">🎯 ${L("Selecciona un plano de origen o haz clic en CUALQUIER CARA 3D:", "Click an origin plane or ANY 3D FACE to start Sketch:")}</span>
+        <button type="button" data-pick-pl="XY">XY (${L("Planta", "Top")})</button>
+        <button type="button" data-pick-pl="XZ">XZ (${L("Frente", "Front")})</button>
+        <button type="button" data-pick-pl="YZ">YZ (${L("Perfil", "Right")})</button>
+        <button type="button" data-pick-pl="cancel" class="f360-sel-x">✕</button>
+      `;
+      bar.querySelectorAll("[data-pick-pl]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const pl = b.dataset.pickPl;
+          st.pickingSketchPlane = false;
+          if (pl === "cancel") { rebuildOriginAndConstructPlanes(); updateSelectionBanner(); return; }
+          sketchOnPlaneOrOffset(pl, 0, pl);
+        });
+      });
+      return;
+    }
+
+    // 2) Modo Inspección: Medir (I)
+    if (st.inspectMode === "measure") {
+      bar.classList.remove("hidden");
+      let info = L("📏 Medir (I): Clic en 1 cara (área/medidas) o en 2 puntos/caras (distancia 3D)", "📏 Measure (I): Click 1 face (area/size) or 2 points/faces (3D distance)");
+      if (st.measureResult) info = st.measureResult;
+      bar.innerHTML = `
+        <span class="f360-sel-tag">${info}</span>
+        <button type="button" id="btn-meas-clear">${L("Reiniciar", "Reset")}</button>
+        <button type="button" id="btn-meas-exit" class="f360-sel-x">✕</button>
+      `;
+      bar.querySelector("#btn-meas-clear").addEventListener("click", () => {
+        st.measurePts = []; st.measureResult = null; rebuildMeasureOverlay(); updateSelectionBanner();
+      });
+      bar.querySelector("#btn-meas-exit").addEventListener("click", () => {
+        st.inspectMode = null; st.measurePts = []; st.measureResult = null; rebuildMeasureOverlay(); updateSelectionBanner();
+      });
+      return;
+    }
+
+    // 3) Perfil plano de Boceto 2D seleccionado (sin extruir)
     if (st.selectedProfile) {
       const f = st.features.find((x) => x.id === st.selectedProfile.featureId);
       if (f) {
         bar.classList.remove("hidden");
         bar.innerHTML = `
           <span class="f360-sel-tag">🟦 ${L("Perfil", "Profile")} #${st.selectedProfile.profileIdx + 1} (${f.name})</span>
-          <button type="button" data-prof-act="extrude">⬆️ ${L("Extruir", "Extrude")}</button>
-          <button type="button" data-prof-act="cut">➖ ${L("Cortar", "Cut")}</button>
-          <button type="button" data-prof-act="revolve">🔄 ${L("Revolución", "Revolve")}</button>
-          <button type="button" data-prof-act="shell">📦 ${L("Carcasa", "Shell")}</button>
-          <button type="button" data-prof-act="loft">🔀 ${L("Loft", "Loft")}</button>
-          <button type="button" data-prof-act="edit">✏️ ${L("Editar Boceto", "Edit Sketch")}</button>
+          <button type="button" data-prof-act="extrude">${cadIcon("extrude", 14)} ${L("Extruir (E)", "Extrude (E)")}</button>
+          <button type="button" data-prof-act="cut">${cadIcon("cut_tile", 14)} ${L("Cortar", "Cut")}</button>
+          <button type="button" data-prof-act="revolve">${cadIcon("revolve", 14)} ${L("Revolución", "Revolve")}</button>
+          <button type="button" data-prof-act="shell">${cadIcon("shell", 14)} ${L("Carcasa", "Shell")}</button>
+          <button type="button" data-prof-act="loft">${cadIcon("loft", 14)} ${L("Loft", "Loft")}</button>
+          <button type="button" data-prof-act="edit">${cadIcon("create_sketch", 14)} ${L("Editar Boceto", "Edit Sketch")}</button>
           <button type="button" data-prof-act="clear" class="f360-sel-x">✕</button>
         `;
         bar.querySelectorAll("[data-prof-act]").forEach((btn) => {
@@ -1135,16 +1438,17 @@ export function createCadStudio({
       }
     }
 
+    // 4) Cara 3D seleccionada
     if (st.selectedFace) {
       const face = st.selectedFace;
       bar.classList.remove("hidden");
       bar.innerHTML = `
-        <span class="f360-sel-tag">🎯 ${face.label} (${face.plane})</span>
-        <button type="button" data-face-act="sketch">✏️ ${L("Boceto en Cara", "Sketch on Face")}</button>
-        <button type="button" data-face-act="extrude">⬆️ ${L("Extruir Cara", "Extrude Face")}</button>
-        <button type="button" data-face-act="cut">➖ ${L("Cortar", "Cut")}</button>
-        <button type="button" data-face-act="hole">🔩 ${L("Barreno", "Hole")}</button>
-        <button type="button" data-face-act="shell">📦 ${L("Vaciado", "Shell")}</button>
+        <span class="f360-sel-tag">🎯 ${face.label} (${r1(face.spanCad.x)}×${r1(face.plane === "XY" ? face.spanCad.y : face.spanCad.z)} mm · ${face.areaMm2} mm²)</span>
+        <button type="button" data-face-act="sketch">${cadIcon("create_sketch", 14)} ${L("Boceto en Cara", "Sketch on Face")}</button>
+        <button type="button" data-face-act="extrude">${cadIcon("extrude", 14)} ${L("Extruir Cara (E)", "Extrude Face (E)")}</button>
+        <button type="button" data-face-act="cut">${cadIcon("cut_tile", 14)} ${L("Cortar", "Cut")}</button>
+        <button type="button" data-face-act="hole">${cadIcon("hole", 14)} ${L("Barreno (H)", "Hole (H)")}</button>
+        <button type="button" data-face-act="shell">${cadIcon("shell", 14)} ${L("Vaciado", "Shell")}</button>
         <button type="button" data-face-act="text">🔤 ${L("Texto", "Text")}</button>
         <button type="button" data-face-act="clear" class="f360-sel-x">✕</button>
       `;
@@ -1169,11 +1473,7 @@ export function createCadStudio({
 
   function rebuildLive3DPrimitives() {
     if (!scene || !designGroup) return;
-    while (designGroup.children.length) {
-      const ch = designGroup.children.pop();
-      if (ch.geometry) ch.geometry.dispose();
-      if (ch.material) ch.material.dispose();
-    }
+    clearGroup(designGroup);
     pickMeshes.length = 0;
 
     const spools = getSpoolColors() || ["#4EA8DE", "#FF5D8F", "#2EC4B6", "#FFB703"];
@@ -1183,16 +1483,13 @@ export function createCadStudio({
     for (const f of activeFeatures) {
       if (f.visible === false) continue;
 
-      // CASO ESPECIAL FUSION 360: Boceto 2D plano SIN extruir (`sketch_only`)
-      // Renderiza cada perfil cerrado como una cara azul translúcida clicable sobre su plano XY/XZ/YZ!
+      // Boceto 2D plano sin extruir (`sketch_only`)
       if (f.type === "sketch_feature" && String(f.mode_3d || "").toLowerCase() === "sketch_only") {
         const ents = f.entities || [];
         const adds = ents.filter((e) => String(e.role || "add").toLowerCase() !== "hole");
         const holes = ents.filter((e) => String(e.role || "add").toLowerCase() === "hole");
         const b = sketchEntitiesBounds2D(ents, 0);
-        const uc = 0.5 * (b.umin + b.umax);
-        const vc = 0.5 * (b.vmin + b.vmax);
-        const spanV = Math.max(2, b.vmax - b.vmin);
+        const uc = 0.5 * (b.umin + b.umax), vc = 0.5 * (b.vmin + b.vmax), spanV = Math.max(2, b.vmax - b.vmin);
         const plane = String(f.plane || "XY").toUpperCase();
 
         adds.forEach((aEnt, pIdx) => {
@@ -1214,29 +1511,11 @@ export function createCadStudio({
           const g = new THREE.ShapeGeometry(shape, 16);
           if (plane === "XY") g.rotateX(-Math.PI / 2);
           else if (plane === "YZ") g.rotateY(Math.PI / 2);
-
           const isProfSel = st.selectedProfile && st.selectedProfile.featureId === f.id && st.selectedProfile.profileIdx === pIdx;
-          const isFeatSel = f.id === st.selectedId;
-          const mat = new THREE.MeshBasicMaterial({
-            color: isProfSel ? 0x2563eb : 0x3b82f6,
-            transparent: true,
-            opacity: isProfSel ? 0.58 : isFeatSel ? 0.34 : 0.24,
-            side: THREE.DoubleSide,
-            depthWrite: false,
-          });
+          const mat = new THREE.MeshBasicMaterial({ color: isProfSel ? 0x2563eb : 0x3b82f6, transparent: true, opacity: isProfSel ? 0.58 : 0.28, side: THREE.DoubleSide, depthWrite: false });
           const pMesh = new THREE.Mesh(g, mat);
-          const cx = Number(f.x) || 0;
-          const cy = Number(f.y) || 0;
-          const cz = plane === "XY" ? (Number(f.z) || 0) + 0.14 : (Number(f.z) || 0) + spanV * 0.5;
-          pMesh.position.set(cx, cz, -cy);
-
-          const edges = new THREE.EdgesGeometry(g, 10);
-          const edgeLine = new THREE.LineSegments(
-            edges,
-            new THREE.LineBasicMaterial({ color: isProfSel ? 0xf59e0b : 0x1d4ed8 })
-          );
-          pMesh.add(edgeLine);
-
+          pMesh.position.set(Number(f.x) || 0, plane === "XY" ? (Number(f.z) || 0) + 0.16 : (Number(f.z) || 0) + spanV * 0.5, -(Number(f.y) || 0));
+          pMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 10), new THREE.LineBasicMaterial({ color: isProfSel ? 0xf59e0b : 0x1d4ed8 })));
           pMesh.userData = { featureId: f.id, pickKind: "sketch_profile", profileIdx: pIdx };
           designGroup.add(pMesh);
           pickMeshes.push(pMesh);
@@ -1252,75 +1531,43 @@ export function createCadStudio({
 
       let mat;
       if (op === "cut") {
-        mat = new THREE.MeshStandardMaterial({
-          color: 0xff3b5c,
-          transparent: true,
-          opacity: isSelected ? 0.58 : 0.36,
-          roughness: 0.4,
-          depthWrite: false,
-        });
+        mat = new THREE.MeshStandardMaterial({ color: 0xff3b5c, transparent: true, opacity: isSelected ? 0.58 : 0.36, roughness: 0.4, depthWrite: false });
       } else if (op === "intersect") {
-        mat = new THREE.MeshStandardMaterial({
-          color: 0x00c2ff,
-          transparent: true,
-          opacity: isSelected ? 0.55 : 0.32,
-          roughness: 0.4,
-          depthWrite: false,
-        });
+        mat = new THREE.MeshStandardMaterial({ color: 0x00c2ff, transparent: true, opacity: isSelected ? 0.55 : 0.32, roughness: 0.4, depthWrite: false });
       } else {
-        mat = new THREE.MeshStandardMaterial({
-          color: new THREE.Color(baseCol),
-          roughness: 0.38,
-          metalness: 0.06,
-          emissive: isSelected ? new THREE.Color(0x4f46e5) : new THREE.Color(0x000000),
-          emissiveIntensity: isSelected ? 0.18 : 0.0,
-        });
+        mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(baseCol), roughness: 0.38, metalness: 0.06, emissive: isSelected ? new THREE.Color(0x4f46e5) : new THREE.Color(0x000000), emissiveIntensity: isSelected ? 0.16 : 0.0 });
       }
 
       const mesh = new THREE.Mesh(geom, mat);
       const h = featureHeight(f);
-      const cx = Number(f.x) || 0;
-      const cy = Number(f.y) || 0;
-      const cz = (Number(f.z) || 0) + h * 0.5;
-      mesh.position.set(cx, cz, -cy);
-
-      const rx = THREE.MathUtils.degToRad(Number(f.rx) || 0);
-      const ry = THREE.MathUtils.degToRad(Number(f.ry) || 0);
-      const rz = THREE.MathUtils.degToRad(Number(f.rz) || 0);
-      const qx = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), rx);
-      const qy = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, -1), ry);
-      const qz = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rz);
-      mesh.quaternion.copy(qz).multiply(qy).multiply(qx);
+      mesh.position.set(Number(f.x) || 0, (Number(f.z) || 0) + h * 0.5, -(Number(f.y) || 0));
+      const rx = THREE.MathUtils.degToRad(Number(f.rx) || 0), ry = THREE.MathUtils.degToRad(Number(f.ry) || 0), rz = THREE.MathUtils.degToRad(Number(f.rz) || 0);
+      mesh.quaternion.copy(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rz))
+        .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, -1), ry))
+        .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), rx));
 
       if (isSelected || op !== "join") {
-        const edges = new THREE.EdgesGeometry(geom, 24);
-        const line = new THREE.LineSegments(
-          edges,
-          new THREE.LineBasicMaterial({
-            color: isSelected ? 0xffb703 : op === "cut" ? 0xe03131 : 0x0ea5e9,
-          })
-        );
-        mesh.add(line);
+        mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geom, 24), new THREE.LineBasicMaterial({ color: isSelected ? 0xffb703 : op === "cut" ? 0xe03131 : 0x0ea5e9 })));
       }
-
       mesh.userData = { featureId: f.id, pickKind: "solid" };
       designGroup.add(mesh);
       pickMeshes.push(mesh);
     }
 
     if (!st.selectedFace) clearFaceHighlight();
+    rebuildOriginAndConstructPlanes();
+    rebuildExtrudeArrowGizmo();
+    updateSectionClipping();
     designGroup.visible = st.viewMode === "design";
     if (csgMesh) csgMesh.visible = st.viewMode === "csg";
   }
 
   function initCadViewport(canvasEl, wrapEl) {
     disposeViewport();
-    const w = wrapEl.clientWidth || 440;
-    const h = wrapEl.clientHeight || 320;
+    const w = wrapEl.clientWidth || 500, h = wrapEl.clientHeight || 360;
 
     scene = new THREE.Scene();
     scene.background = new THREE.Color(0xf2f6fc);
-
     camera = new THREE.PerspectiveCamera(38, w / h, 0.5, 2000);
     camera.position.set(95, 78, 105);
 
@@ -1334,73 +1581,178 @@ export function createCadStudio({
     controls.target.set(0, 12, 0);
 
     scene.add(new THREE.HemisphereLight(0xffffff, 0xcad6ec, 1.0));
-    const dl1 = new THREE.DirectionalLight(0xffffff, 0.95);
-    dl1.position.set(120, 200, 140);
-    scene.add(dl1);
-    const dl2 = new THREE.DirectionalLight(0xeef4ff, 0.45);
-    dl2.position.set(-120, 80, -100);
-    scene.add(dl2);
+    const dl1 = new THREE.DirectionalLight(0xffffff, 0.95); dl1.position.set(120, 200, 140); scene.add(dl1);
+    const dl2 = new THREE.DirectionalLight(0xeef4ff, 0.45); dl2.position.set(-120, 80, -100); scene.add(dl2);
 
-    // Rejilla de ingeniería en mm (160x160 mm, cuadros de 10 mm)
-    const grid = new THREE.GridHelper(160, 16, 0x8b9dc3, 0xd8e2f0);
-    scene.add(grid);
-    const axes = new THREE.AxesHelper(35);
-    axes.position.set(-80, 0.2, 80);
-    scene.add(axes);
+    scene.add(new THREE.GridHelper(160, 16, 0x8b9dc3, 0xd8e2f0));
+    const axes = new THREE.AxesHelper(35); axes.position.set(-80, 0.2, 80); scene.add(axes);
 
-    designGroup = new THREE.Group();
-    scene.add(designGroup);
+    designGroup = new THREE.Group(); scene.add(designGroup);
+    originPlanesGroup = new THREE.Group(); scene.add(originPlanesGroup);
+    constructPlanesGroup = new THREE.Group(); scene.add(constructPlanesGroup);
+    extrudeArrowGroup = new THREE.Group(); scene.add(extrudeArrowGroup);
+    measureGroup = new THREE.Group(); scene.add(measureGroup);
 
-    // Selección directa de CARAS 3D y PERFILES DE BOCETO 2D sobre el visor (estilo Fusion 360!)
+    // Raycasting para: 1) Arrastre de Flecha 3D de Extrusión, 2) Selección de Planos, 3) Medir (I), 4) Caras 3D y Perfiles!
     const ray = new THREE.Raycaster();
     let downPt = null;
+    let arrowDrag = null;
+    const dragPill = hostEl.querySelector("#f360-arrow-pill");
+
+    const ndcFromEvt = (e) => {
+      const rect = canvasEl.getBoundingClientRect();
+      return new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    };
+
     canvasEl.addEventListener("pointerdown", (e) => {
       downPt = { x: e.clientX, y: e.clientY };
+      if (st.viewMode !== "design" || e.button !== 0) return;
+
+      // Prioridad 1: Agarrar la FLECHA 3D de Extrusión!
+      ray.setFromCamera(ndcFromEvt(e), camera);
+      const arrowHits = ray.intersectObjects(arrowPickMeshes, false);
+      if (arrowHits.length) {
+        const ud = arrowHits[0].object.userData;
+        const feat = st.features.find((x) => x.id === ud.featureId);
+        if (feat) {
+          controls.enabled = false;
+          // Proyectar eje 3D de la flecha a pantalla para que arrastrar siempre coincida con la vista!
+          const p0 = ud.anchorThree.clone().project(camera);
+          const p1 = ud.anchorThree.clone().add(ud.dirThree.clone().multiplyScalar(20)).project(camera);
+          const rect = canvasEl.getBoundingClientRect();
+          const sx = (p1.x - p0.x) * rect.width * 0.5;
+          const sy = -(p1.y - p0.y) * rect.height * 0.5;
+          const slen = Math.hypot(sx, sy) || 40;
+          arrowDrag = {
+            feat, plane: ud.plane, startX: e.clientX, startY: e.clientY,
+            ux: sx / slen, uy: sy / slen, pxPerMm: slen / 20,
+            origH: Number(feat.h) || 10, origZ: Number(feat.z) || 0, origOp: feat.op || "join",
+            moved: false,
+          };
+          return;
+        }
+      }
     });
+
+    canvasEl.addEventListener("pointermove", (e) => {
+      if (!arrowDrag) return;
+      const dx = e.clientX - arrowDrag.startX, dy = e.clientY - arrowDrag.startY;
+      if (!arrowDrag.moved) {
+        if (Math.hypot(dx, dy) < 4) return;
+        arrowDrag.moved = true;
+        pushUndo3D();
+      }
+      const deltaMm = Math.round(((dx * arrowDrag.ux + dy * arrowDrag.uy) / Math.max(0.8, arrowDrag.pxPerMm)) * 2) / 2;
+      const f = arrowDrag.feat;
+      const rawSigned = arrowDrag.origH + deltaMm;
+      if (rawSigned >= 1) {
+        f.h = r1(rawSigned);
+        f.z = arrowDrag.origZ;
+        f.op = arrowDrag.origOp === "cut" ? "cut" : "join";
+      } else {
+        // Arrastrar hacia el lado opuesto -> se vuelve CORTE rojo automáticamente (como Fusion 360!)
+        const cutD = Math.max(1, r1(Math.abs(rawSigned) + 1));
+        f.h = cutD;
+        f.op = "cut";
+        if (arrowDrag.plane === "XY") f.z = r1(arrowDrag.origZ - cutD);
+      }
+      if (dragPill) {
+        dragPill.textContent = f.op === "cut"
+          ? `⬇️ ${L("Cortar", "Cut")}: -${f.h} mm`
+          : `⬆️ ${L("Extruir", "Extrude")}: +${f.h} mm`;
+        dragPill.classList.remove("hidden");
+        dragPill.classList.toggle("is-cut", f.op === "cut");
+      }
+      rebuildLive3DPrimitives();
+    });
+
     canvasEl.addEventListener("pointerup", (e) => {
+      if (arrowDrag) {
+        const wasMoved = arrowDrag.moved;
+        controls.enabled = true;
+        arrowDrag = null;
+        if (dragPill) dragPill.classList.add("hidden");
+        if (wasMoved) {
+          renderFeatureTreeAndInspector();
+          rebuildLive3DPrimitives();
+          return;
+        }
+      }
       if (!downPt || st.viewMode !== "design") return;
       if (Math.hypot(e.clientX - downPt.x, e.clientY - downPt.y) > 5) return;
-      const rect = canvasEl.getBoundingClientRect();
-      const ndc = new THREE.Vector2(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        -((e.clientY - rect.top) / rect.height) * 2 + 1
-      );
-      ray.setFromCamera(ndc, camera);
+
+      ray.setFromCamera(ndcFromEvt(e), camera);
+
+      // Modo Selector de Plano/Cara para Nuevo Boceto
+      if (st.pickingSketchPlane) {
+        const fHits = ray.intersectObjects(pickMeshes.filter((m) => m.userData.pickKind === "solid"), false);
+        if (fHits.length) {
+          selectPlanarFaceFromHit(fHits[0]);
+          st.pickingSketchPlane = false;
+          sketchOnSelectedFace();
+          return;
+        }
+        const pHits = ray.intersectObjects(planePickMeshes, false);
+        if (pHits.length) {
+          const ud = pHits[0].object.userData;
+          st.pickingSketchPlane = false;
+          sketchOnPlaneOrOffset(ud.plane, ud.offset || 0, ud.name || ud.plane);
+          return;
+        }
+        return;
+      }
+
+      // Modo Inspección: Medir (I)
+      if (st.inspectMode === "measure") {
+        const hits = ray.intersectObjects(pickMeshes, false);
+        if (hits.length) {
+          const h = hits[0];
+          const cadPt = { x: r1(h.point.x), y: r1(-h.point.z), z: r1(h.point.y) };
+          if (st.measurePts.length >= 2) st.measurePts = [];
+          st.measurePts.push({ cad: cadPt, three: h.point.clone() });
+          if (st.measurePts.length === 1) {
+            selectPlanarFaceFromHit(h);
+            const f = st.selectedFace;
+            st.measureResult = f
+              ? `📏 P1 (${cadPt.x}, ${cadPt.y}, ${cadPt.z}) · ${f.label}: ${r1(f.spanCad.x)}×${r1(f.plane === "XY" ? f.spanCad.y : f.spanCad.z)} mm · ${f.areaMm2} mm² · ${L("Clic 2° punto para distancia", "Click 2nd point for distance")}`
+              : `📏 P1 (${cadPt.x}, ${cadPt.y}, ${cadPt.z}) · ${L("Clic 2° punto", "Click 2nd point")}`;
+          } else {
+            const a = st.measurePts[0].cad, b = st.measurePts[1].cad;
+            const d3 = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+            st.measureResult = `📏 ${L("Distancia 3D", "3D Dist")}: ${d3.toFixed(2)} mm · ΔX=${Math.abs(b.x - a.x).toFixed(1)} · ΔY=${Math.abs(b.y - a.y).toFixed(1)} · ΔZ=${Math.abs(b.z - a.z).toFixed(1)} mm`;
+          }
+          rebuildMeasureOverlay();
+          updateSelectionBanner();
+        }
+        return;
+      }
+
+      // Selección de Planos de Construcción si clicados
+      const cpHits = ray.intersectObjects(planePickMeshes.filter((m) => m.userData.pickKind === "construct_plane"), false);
       const hits = ray.intersectObjects(pickMeshes, false);
       if (hits.length && hits[0].object.userData.featureId) {
         const hit = hits[0];
         if (hit.object.userData.pickKind === "sketch_profile") {
-          clearFaceHighlight();
-          st.selectedFace = null;
+          clearFaceHighlight(); st.selectedFace = null;
           st.selectedId = hit.object.userData.featureId;
-          st.selectedProfile = {
-            featureId: hit.object.userData.featureId,
-            profileIdx: hit.object.userData.profileIdx,
-          };
+          st.selectedProfile = { featureId: hit.object.userData.featureId, profileIdx: hit.object.userData.profileIdx };
         } else {
           selectPlanarFaceFromHit(hit);
         }
-        renderFeatureTreeAndInspector();
-        rebuildLive3DPrimitives();
-        updateSelectionBanner();
+        renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); updateSelectionBanner();
+      } else if (cpHits.length) {
+        const ud = cpHits[0].object.userData;
+        sketchOnPlaneOrOffset(ud.plane, ud.offset, ud.name);
       } else {
-        st.selectedFace = null;
-        st.selectedProfile = null;
-        clearFaceHighlight();
-        updateSelectionBanner();
-        rebuildLive3DPrimitives();
+        st.selectedFace = null; st.selectedProfile = null;
+        clearFaceHighlight(); updateSelectionBanner(); rebuildLive3DPrimitives();
       }
     });
 
     resizeObs = new ResizeObserver(() => {
       if (!renderer || !camera) return;
-      const nw = wrapEl.clientWidth;
-      const nh = wrapEl.clientHeight;
-      if (nw > 0 && nh > 0) {
-        camera.aspect = nw / nh;
-        camera.updateProjectionMatrix();
-        renderer.setSize(nw, nh, false);
-      }
+      const nw = wrapEl.clientWidth, nh = wrapEl.clientHeight;
+      if (nw > 0 && nh > 0) { camera.aspect = nw / nh; camera.updateProjectionMatrix(); renderer.setSize(nw, nh, false); }
     });
     resizeObs.observe(wrapEl);
 
@@ -1424,7 +1776,7 @@ export function createCadStudio({
   }
 
   // =========================================================================
-  // RENDERIZADO DEL ESTUDIO CAD COMPLETO
+  // RENDERIZADO DEL ESPACIO DE TRABAJO FULLSCREEN AUTODESK FUSION 360
   // =========================================================================
   async function mount(containerEl) {
     hostEl = containerEl;
@@ -1436,69 +1788,52 @@ export function createCadStudio({
   function renderCadWorkspace() {
     if (!hostEl) return;
     const tplOpts = Object.entries(st.templates)
-      .map(
-        ([k, v]) =>
-          `<option value="${k}">${v.icon || "📐"} ${isEs() ? v.name_es : v.name_en}</option>`
-      )
-      .join("");
-
+      .map(([k, v]) => `<option value="${k}">${v.icon || "📐"} ${isEs() ? v.name_es : v.name_en}</option>`).join("");
     const projOpts = st.projects
-      .map((p) => `<option value="${p.id}">📂 ${p.name} (${p.feature_count})</option>`)
-      .join("");
+      .map((p) => `<option value="${p.id}">📂 ${p.name} (${p.feature_count})</option>`).join("");
 
     hostEl.innerHTML = `
       <div class="f360-shell">
-        <!-- BARRA SUPERIOR DE PESTAÑAS Y ALTERNADOR MIA <-> FUSION CAD (PANTALLA COMPLETA) -->
+        <!-- BARRA SUPERIOR FUSION 360: VOLVER A MIA | SÓLIDO / BOCETO | UNDO/REDO | PLANTILLAS | ATAJOS -->
         <div class="f360-topbar">
           <div class="f360-tabs">
-            ${
-              onExitToMia
-                ? `<button type="button" id="btn-cad-back-mia" class="f360-mia-switch" title="${L("Volver a la pantalla de Mia", "Return to Mia's screen")}">🧸 ${L("Volver a Mia", "Back to Mia")}</button>`
-                : ""
-            }
-            ${
-              onOpenProLab
-                ? `<button type="button" id="btn-cad-open-pro" class="f360-mini-btn" title="${L("Abrir Ingeniería 3D / Slicer Pro / Cámara", "Open 3D Engineering / Slicer Pro / Cam")}">🔬 ${L("Avanzado", "Pro Lab")}</button>`
-                : ""
-            }
-            <button type="button" class="f360-tab active" id="f360-tab-solid">🧊 ${L("SÓLIDO", "SOLID")}</button>
-            <button type="button" class="f360-tab" id="f360-tab-sketch">✏️ ${L("BOCETO", "SKETCH")}</button>
+            ${onExitToMia ? `<button type="button" id="btn-cad-back-mia" class="f360-mia-switch">🧸 ${L("Volver a Mia", "Back to Mia")}</button>` : ""}
+            ${onOpenProLab ? `<button type="button" id="btn-cad-open-pro" class="f360-mini-btn">🔬 ${L("Avanzado", "Pro Lab")}</button>` : ""}
+            <button type="button" class="f360-tab active" id="f360-tab-solid">${cadIcon("primitives", 15)} ${L("SÓLIDO", "SOLID")}</button>
+            <button type="button" class="f360-tab" id="f360-tab-sketch">${cadIcon("create_sketch", 15)} ${L("BOCETO", "SKETCH")}</button>
             <input id="cad-proj-name" class="f360-doc-name" type="text" maxlength="32" value="${st.projectName}" placeholder="${L("Nombre de pieza", "Part name")}" />
           </div>
           <div class="f360-top-actions">
-            <select id="cad-tpl-select" class="f360-sel">
-              <option value="">✨ ${L("Plantillas...", "Templates...")}</option>
-              ${tplOpts}
-            </select>
-            <select id="cad-proj-select" class="f360-sel">
-              <option value="">📂 ${L("Mis CAD", "My CAD")} (${st.projects.length})</option>
-              ${projOpts}
-            </select>
-            <button type="button" id="btn-cad-save-proj" class="f360-mini-btn">💾 ${L("Guardar", "Save")}</button>
+            <button type="button" id="btn-cad-undo3d" class="f360-mini-btn" title="${L("Deshacer (Ctrl+Z)", "Undo (Ctrl+Z)")}">${cadIcon("undo", 15)}</button>
+            <button type="button" id="btn-cad-redo3d" class="f360-mini-btn" title="${L("Rehacer (Ctrl+Y)", "Redo (Ctrl+Y)")}">${cadIcon("redo", 15)}</button>
+            <select id="cad-tpl-select" class="f360-sel"><option value="">✨ ${L("Plantillas...", "Templates...")}</option>${tplOpts}</select>
+            <select id="cad-proj-select" class="f360-sel"><option value="">📂 ${L("Mis CAD", "My CAD")} (${st.projects.length})</option>${projOpts}</select>
+            <button type="button" id="btn-cad-save-proj" class="f360-mini-btn">${cadIcon("save", 15)} ${L("Guardar", "Save")}</button>
+            <button type="button" id="btn-cad-keys" class="f360-mini-btn" title="${L("Atajos de teclado Fusion 360", "Fusion 360 Keyboard Shortcuts")}">${cadIcon("keyboard", 15)}</button>
           </div>
         </div>
 
-        <!-- CINTA DE HERRAMIENTAS AGRUPADAS ESTILO FUSION 360 (CREAR | MODIFICAR | PATRÓN | INSPECCIONAR) -->
+        <!-- CINTA AGRUPADA AUTODESK FUSION 360 (CREAR | MODIFICAR | CONSTRUIR | INSPECCIONAR) -->
         <div class="f360-ribbon">
           <div class="f360-group">
             <div class="f360-group-btns">
               <button type="button" class="f360-tool-btn f360-tool-primary" data-f360-act="create_sketch">
-                <span class="f360-ico">✏️</span><small>${L("Crear Boceto", "Create Sketch")}</small>
+                <span class="f360-ico">${cadIcon("create_sketch", 20)}</span><small>${L("Boceto", "Sketch")}</small>
               </button>
               <button type="button" class="f360-tool-btn" data-f360-act="extrude">
-                <span class="f360-ico">⬆️</span><small>${L("Extruir (E)", "Extrude (E)")}</small>
+                <span class="f360-ico">${cadIcon("extrude", 20)}</span><small>${L("Extruir (E)", "Extrude (E)")}</small>
               </button>
               <button type="button" class="f360-tool-btn" data-f360-act="revolve">
-                <span class="f360-ico">🔄</span><small>${L("Revolución", "Revolve")}</small>
+                <span class="f360-ico">${cadIcon("revolve", 20)}</span><small>${L("Revol.", "Revolve")}</small>
               </button>
               <button type="button" class="f360-tool-btn" data-f360-act="loft">
-                <span class="f360-ico">🔀</span><small>${L("Loft", "Loft")}</small>
+                <span class="f360-ico">${cadIcon("loft", 20)}</span><small>Loft</small>
               </button>
               <button type="button" class="f360-tool-btn" data-add-prim="screw_hole">
-                <span class="f360-ico">🔩</span><small>${L("Barreno (H)", "Hole (H)")}</small>
+                <span class="f360-ico">${cadIcon("hole", 20)}</span><small>${L("Barreno (H)", "Hole (H)")}</small>
               </button>
               <button type="button" class="f360-tool-btn" id="btn-f360-prim-menu">
-                <span class="f360-ico">🧊</span><small>${L("Primitivas ▾", "Primitives ▾")}</small>
+                <span class="f360-ico">${cadIcon("primitives", 20)}</span><small>${L("Primit. ▾", "Prim. ▾")}</small>
               </button>
             </div>
             <div class="f360-group-lbl">${L("CREAR", "CREATE")}</div>
@@ -1507,19 +1842,19 @@ export function createCadStudio({
           <div class="f360-group">
             <div class="f360-group-btns">
               <button type="button" class="f360-tool-btn" data-f360-act="shell">
-                <span class="f360-ico">📦</span><small>${L("Vaciado / Shell", "Shell")}</small>
+                <span class="f360-ico">${cadIcon("shell", 20)}</span><small>${L("Vaciado", "Shell")}</small>
               </button>
               <button type="button" class="f360-tool-btn" data-f360-act="fillet">
-                <span class="f360-ico">◿</span><small>${L("Empalme / Chaf.", "Fillet / Chamf.")}</small>
+                <span class="f360-ico">${cadIcon("fillet_3d", 20)}</span><small>${L("Fillet (F)", "Fillet (F)")}</small>
               </button>
               <button type="button" class="f360-tool-btn" data-f360-act="combine">
-                <span class="f360-ico">🔗</span><small>${L("Combinar", "Combine")}</small>
+                <span class="f360-ico">${cadIcon("combine", 20)}</span><small>${L("Combinar", "Combine")}</small>
               </button>
               <button type="button" class="f360-tool-btn" data-f360-act="pat_circ">
-                <span class="f360-ico">🔁</span><small>${L("Patrón Circ.", "Circ. Pattern")}</small>
+                <span class="f360-ico">${cadIcon("pattern_circ", 20)}</span><small>${L("Patrón", "Pattern")}</small>
               </button>
               <button type="button" class="f360-tool-btn" data-f360-act="mirror_x">
-                <span class="f360-ico">🪞</span><small>${L("Simetría", "Mirror")}</small>
+                <span class="f360-ico">${cadIcon("mirror_3d", 20)}</span><small>${L("Simetría", "Mirror")}</small>
               </button>
             </div>
             <div class="f360-group-lbl">${L("MODIFICAR", "MODIFY")}</div>
@@ -1527,12 +1862,30 @@ export function createCadStudio({
 
           <div class="f360-group">
             <div class="f360-group-btns">
-              <button type="button" class="f360-tool-btn" id="btn-cad-preview-csg">
-                <span class="f360-ico">⚙️</span><small>${L("Sólido CSG", "Compute CSG")}</small>
+              <button type="button" class="f360-tool-btn" data-f360-act="offset_plane">
+                <span class="f360-ico">${cadIcon("offset_plane", 20)}</span><small>${L("Pl. Desfase", "Offset Pl.")}</small>
               </button>
-              <select id="cad-quality" class="f360-qual-sel" title="${L("Precisión de malla", "Mesh precision")}">
-                <option value="draft" ${st.quality === "draft" ? "selected" : ""}>⚡ ${L("Borrador", "Draft")}</option>
-                <option value="normal" ${st.quality === "normal" ? "selected" : ""}>⭐ ${L("Normal", "Normal")}</option>
+              <button type="button" class="f360-tool-btn" data-f360-act="midplane">
+                <span class="f360-ico">${cadIcon("midplane", 20)}</span><small>${L("Pl. Medio", "Midplane")}</small>
+              </button>
+            </div>
+            <div class="f360-group-lbl">${L("CONSTRUIR", "CONSTRUCT")}</div>
+          </div>
+
+          <div class="f360-group">
+            <div class="f360-group-btns">
+              <button type="button" class="f360-tool-btn ${st.inspectMode === "measure" ? "active" : ""}" data-f360-act="measure">
+                <span class="f360-ico">${cadIcon("measure", 20)}</span><small>${L("Medir (I)", "Measure (I)")}</small>
+              </button>
+              <button type="button" class="f360-tool-btn ${st.section.enabled ? "active" : ""}" data-f360-act="section">
+                <span class="f360-ico">${cadIcon("section", 20)}</span><small>${L("Sección", "Section")}</small>
+              </button>
+              <button type="button" class="f360-tool-btn" id="btn-cad-preview-csg">
+                <span class="f360-ico">${cadIcon("csg", 20)}</span><small>${L("Sólido CSG", "CSG Solid")}</small>
+              </button>
+              <select id="cad-quality" class="f360-qual-sel">
+                <option value="draft" ${st.quality === "draft" ? "selected" : ""}>⚡ ${L("Borr.", "Draft")}</option>
+                <option value="normal" ${st.quality === "normal" ? "selected" : ""}>⭐ ${L("Norm.", "Norm.")}</option>
                 <option value="fine" ${st.quality === "fine" ? "selected" : ""}>💎 ${L("Alta", "Fine")}</option>
               </select>
             </div>
@@ -1540,9 +1893,9 @@ export function createCadStudio({
           </div>
         </div>
 
-        <!-- Sub-menú desplegable de Primitivas (nunca se recorta en móvil ni escritorio) -->
+        <!-- Sub-menús contextuales desplegables -->
         <div id="f360-prim-pop" class="f360-prim-drawer hidden">
-          <span class="f360-prim-drawer-lbl">🧊 ${L("Primitivas 3D:", "3D Primitives:")}</span>
+          <span class="f360-prim-drawer-lbl">${L("Primitivas 3D:", "3D Primitives:")}</span>
           <button type="button" data-add-prim="box">🧊 ${L("Caja", "Box")}</button>
           <button type="button" data-add-prim="cylinder">🛢️ ${L("Cilindro", "Cylinder")}</button>
           <button type="button" data-add-prim="tube">⭕ ${L("Tubo", "Tube")}</button>
@@ -1552,12 +1905,27 @@ export function createCadStudio({
           <button type="button" data-add-prim="text">🔤 ${L("Texto 3D", "3D Text")}</button>
         </div>
 
-        <!-- ESPACIO DE TRABAJO 3 ZONAS FUSION 360: NAVEGADOR | VISOR 3D + VIEWCUBE | DIALOGO OPERACIÓN -->
-        <div class="f360-workspace">
-          <!-- NAVEGADOR IZQUIERDO (BROWSER) -->
-          <aside id="f360-browser" class="f360-browser"></aside>
+        <div id="f360-section-bar" class="f360-prim-drawer ${st.section.enabled ? "" : "hidden"}">
+          <span class="f360-prim-drawer-lbl">🔪 ${L("Análisis de Sección (Plano de Corte):", "Section Analysis (Clipping Plane):")}</span>
+          <select id="f360-sec-axis" class="f360-qual-sel">
+            <option value="X" ${st.section.axis === "X" ? "selected" : ""}>Eje X</option>
+            <option value="Y" ${st.section.axis === "Y" ? "selected" : ""}>Eje Y</option>
+            <option value="Z" ${st.section.axis === "Z" ? "selected" : ""}>Eje Z</option>
+          </select>
+          <input id="f360-sec-pos" type="range" min="-60" max="60" step="0.5" value="${st.section.pos}" style="flex:1;min-width:140px" />
+          <strong id="f360-sec-val">${st.section.pos} mm</strong>
+          <button type="button" id="btn-sec-close">✕</button>
+        </div>
 
-          <!-- VISOR 3D CENTRAL -->
+        <div id="f360-keys-drawer" class="f360-prim-drawer ${st.showShortcuts ? "" : "hidden"}">
+          <span class="f360-prim-drawer-lbl">⌨️ ${L("Atajos Fusion 360:", "Fusion 360 Shortcuts:")}</span>
+          <span><b>E</b>=Extruir · <b>Q</b>=Extruir Cara · <b>H</b>=Barreno · <b>F</b>=Fillet · <b>I</b>=Medir · <b>Ctrl+Z</b>=Deshacer · <b>Ctrl+Y</b>=Rehacer · ${L("En Boceto:", "In Sketch:")} <b>L</b>=Línea · <b>R</b>=Rect · <b>C</b>=Círculo · <b>D</b>=Cota · <b>P</b>=Proyectar · <b>T</b>=Recortar · <b>O</b>=Offset · <b>M</b>=Mirror · <b>X</b>=Constr.</span>
+        </div>
+
+        <!-- ESPACIO DE TRABAJO 3 ZONAS CON NAVEGADOR CONTRAÍBLE -->
+        <div class="f360-workspace ${st.browserCollapsed ? "browser-collapsed" : ""}">
+          <aside id="f360-browser" class="f360-browser ${st.browserCollapsed ? "collapsed" : ""}"></aside>
+
           <div class="cad-viewport-col">
             <div id="cad-stage-wrap" class="cad-stage-wrap">
               <canvas id="cad-canvas"></canvas>
@@ -1571,335 +1939,309 @@ export function createCadStudio({
                 <button type="button" id="btn-cad-mode-design" class="${st.viewMode === "design" ? "active" : ""}">🎨 ${L("Diseño Vivo", "Live Edit")}</button>
                 <button type="button" id="btn-cad-mode-csg" class="${st.viewMode === "csg" ? "active" : ""}">⚙️ ${L("Sólido CSG", "CSG Solid")}</button>
               </div>
+              <div id="f360-arrow-pill" class="f360-arrow-pill hidden"></div>
               <div id="f360-sel-actions" class="f360-sel-actions hidden"></div>
               <div id="cad-stats-pill" class="cad-stats-pill ${st.csgStats ? "" : "hidden"}"></div>
             </div>
             <div class="cad-legend">
-              <span>🎯 ${L("Clic en cualquier CARA 3D o PERFIL AZUL para Extruir / Cortar / Barreno / Boceto", "Click any 3D FACE or BLUE PROFILE to Extrude / Cut / Hole / Sketch")}</span>
-              <span>🔴 ${L("Rojo = Corte", "Red = Cut")}</span>
+              <span>🎯 ${L("Arrastra la flecha azul/roja 3D para extruir/cortar · Clic en cualquier cara 3D o perfil azul", "Drag the 3D blue/red arrow to extrude/cut · Click any 3D face or blue profile")}</span>
             </div>
           </div>
 
-          <!-- INSPECTOR / DIÁLOGO DE OPERACIÓN DERECHO -->
           <div class="cad-sidebar-col">
             <div id="cad-inspector" class="cad-inspector"></div>
           </div>
         </div>
 
-        <!-- LÍNEA DE TIEMPO PARAMÉTRICA INFERIOR ESTILO FUSION 360 (PLAYBACK + ROLLBACK + PASOS) -->
+        <!-- LÍNEA DE TIEMPO PARAMÉTRICA INFERIOR FUSION 360 -->
         <div class="f360-timeline-bar">
           <div class="f360-tl-controls">
-            <button type="button" id="btn-tl-start" title="${L("Ir al inicio", "Go to start")}">⏮️</button>
-            <button type="button" id="btn-tl-prev" title="${L("Paso anterior", "Step back")}">◀️</button>
-            <button type="button" id="btn-tl-play" title="${L("Reproducir historial paso a paso", "Play history step-by-step")}">▶️</button>
-            <button type="button" id="btn-tl-next" title="${L("Paso siguiente", "Step forward")}">⏩</button>
-            <button type="button" id="btn-tl-end" title="${L("Ir al final", "Go to end")}">⏭️</button>
+            <button type="button" id="btn-tl-start" title="${L("Inicio", "Start")}">⏮️</button>
+            <button type="button" id="btn-tl-prev" title="${L("Paso atrás", "Step back")}">◀️</button>
+            <button type="button" id="btn-tl-play" title="${L("Reproducir historial", "Play history")}">▶️</button>
+            <button type="button" id="btn-tl-next" title="${L("Paso adelante", "Step forward")}">⏩</button>
+            <button type="button" id="btn-tl-end" title="${L("Final", "End")}">⏭️</button>
             <span id="cad-feat-count" class="f360-tl-counter">${st.features.length}/${st.features.length}</span>
           </div>
           <div id="cad-feature-tree" class="f360-timeline-strip"></div>
           <div class="f360-tl-right">
-            <button type="button" id="btn-tl-move-l" class="f360-tl-mini" title="${L("Mover operación a la izquierda", "Move feature earlier")}">◀</button>
-            <button type="button" id="btn-tl-move-r" class="f360-tl-mini" title="${L("Mover operación a la derecha", "Move feature later")}">▶</button>
-            <button type="button" id="btn-cad-export" class="btn-giant-go f360-print-btn">
-              🚀 ${L("Enviar a MiaSlicer", "Send to MiaSlicer")}
-            </button>
+            <button type="button" id="btn-tl-move-l" class="f360-tl-mini" title="${L("Mover antes", "Move earlier")}">◀</button>
+            <button type="button" id="btn-tl-move-r" class="f360-tl-mini" title="${L("Mover después", "Move later")}">▶</button>
+            <button type="button" id="btn-cad-export" class="btn-giant-go f360-print-btn">🚀 ${L("Enviar a MiaSlicer", "Send to MiaSlicer")}</button>
           </div>
         </div>
       </div>
     `;
 
     // Bind eventos principales
-    hostEl.querySelector("#btn-cad-back-mia")?.addEventListener("click", () => {
-      if (onExitToMia) onExitToMia();
-    });
-    hostEl.querySelector("#btn-cad-open-pro")?.addEventListener("click", () => {
-      if (onOpenProLab) onOpenProLab();
+    hostEl.querySelector("#btn-cad-back-mia")?.addEventListener("click", () => { if (onExitToMia) onExitToMia(); });
+    hostEl.querySelector("#btn-cad-open-pro")?.addEventListener("click", () => { if (onOpenProLab) onOpenProLab(); });
+    hostEl.querySelector("#btn-cad-undo3d")?.addEventListener("click", doUndo3D);
+    hostEl.querySelector("#btn-cad-redo3d")?.addEventListener("click", doRedo3D);
+    hostEl.querySelector("#btn-cad-keys")?.addEventListener("click", () => {
+      st.showShortcuts = !st.showShortcuts;
+      hostEl.querySelector("#f360-keys-drawer")?.classList.toggle("hidden", !st.showShortcuts);
     });
     hostEl.querySelector("#cad-proj-name").addEventListener("input", (e) => (st.projectName = e.target.value));
     hostEl.querySelector("#cad-quality").addEventListener("change", (e) => (st.quality = e.target.value));
 
-    const openOrCreateSketch = (plane = "XY") => {
-      if (st.selectedFace) {
-        sketchOnSelectedFace();
-        return;
-      }
-      const nf = makeDefaultFeature("sketch_feature");
-      nf.plane = plane;
-      nf.mode_3d = "sketch_only";
-      insertFeatureAtTimeline(nf);
-      openSketchEditorFor(nf, true);
+    const startSketchFlow = () => {
+      if (st.selectedFace) { sketchOnSelectedFace(); return; }
+      st.pickingSketchPlane = !st.pickingSketchPlane;
+      st.inspectMode = null;
+      rebuildOriginAndConstructPlanes();
+      updateSelectionBanner();
     };
 
     hostEl.querySelector("#f360-tab-sketch").addEventListener("click", () => {
-      if (st.selectedFace) {
-        sketchOnSelectedFace();
-        return;
-      }
+      if (st.selectedFace) { sketchOnSelectedFace(); return; }
       const cur = st.features.find((x) => x.id === st.selectedId);
-      if (cur && cur.type === "sketch_feature") openSketchEditorFor(cur, false);
-      else openOrCreateSketch("XY");
+      if (cur && cur.type === "sketch_feature" && String(cur.mode_3d || "").toLowerCase() === "sketch_only") {
+        openSketchEditorFor(cur, false);
+      } else {
+        startSketchFlow();
+      }
     });
 
-    // Controles de reproducción y Rollback de la Línea de Tiempo Fusion 360
+    // Sección (Clipping Plane) bindings
+    const secAxis = hostEl.querySelector("#f360-sec-axis");
+    const secPos = hostEl.querySelector("#f360-sec-pos");
+    const secVal = hostEl.querySelector("#f360-sec-val");
+    secAxis.addEventListener("change", (e) => { st.section.axis = e.target.value; updateSectionClipping(); });
+    secPos.addEventListener("input", (e) => {
+      st.section.pos = Number(e.target.value) || 0;
+      secVal.textContent = `${st.section.pos} mm`;
+      updateSectionClipping();
+    });
+    hostEl.querySelector("#btn-sec-close").addEventListener("click", () => {
+      st.section.enabled = false;
+      hostEl.querySelector("#f360-section-bar")?.classList.add("hidden");
+      hostEl.querySelector('[data-f360-act="section"]')?.classList.remove("active");
+      updateSectionClipping();
+    });
+
+    // Timeline playback + rollback
     const setRollback = (pos) => {
       const clamped = Math.max(0, Math.min(st.features.length, pos));
       st.rollbackIndex = clamped >= st.features.length ? null : clamped;
-      st.selectedFace = null;
-      st.selectedProfile = null;
-      clearFaceHighlight();
-      st.viewMode = "design";
-      updateModeButtons();
-      renderFeatureTreeAndInspector();
-      rebuildLive3DPrimitives();
-      updateSelectionBanner();
+      st.selectedFace = null; st.selectedProfile = null; clearFaceHighlight();
+      st.viewMode = "design"; updateModeButtons();
+      renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); updateSelectionBanner();
     };
     hostEl.querySelector("#btn-tl-start").addEventListener("click", () => { stopTimelinePlay(); setRollback(0); });
     hostEl.querySelector("#btn-tl-prev").addEventListener("click", () => { stopTimelinePlay(); setRollback(getRollbackPos() - 1); });
     hostEl.querySelector("#btn-tl-next").addEventListener("click", () => { stopTimelinePlay(); setRollback(getRollbackPos() + 1); });
     hostEl.querySelector("#btn-tl-end").addEventListener("click", () => { stopTimelinePlay(); setRollback(st.features.length); });
     hostEl.querySelector("#btn-tl-play").addEventListener("click", () => {
-      if (playTimer) {
-        stopTimelinePlay();
-        const pb = hostEl.querySelector("#btn-tl-play");
-        if (pb) pb.textContent = "▶️";
-        return;
-      }
+      if (playTimer) { stopTimelinePlay(); hostEl.querySelector("#btn-tl-play").textContent = "▶️"; return; }
       if (!st.features.length) return;
       let step = getRollbackPos() >= st.features.length ? 0 : getRollbackPos();
       setRollback(step);
-      const pb = hostEl.querySelector("#btn-tl-play");
-      if (pb) pb.textContent = "⏸️";
+      hostEl.querySelector("#btn-tl-play").textContent = "⏸️";
       playTimer = setInterval(() => {
-        step += 1;
-        setRollback(step);
-        if (step >= st.features.length) {
-          stopTimelinePlay();
-          const b2 = hostEl?.querySelector("#btn-tl-play");
-          if (b2) b2.textContent = "▶️";
-        }
+        step += 1; setRollback(step);
+        if (step >= st.features.length) { stopTimelinePlay(); const b2 = hostEl?.querySelector("#btn-tl-play"); if (b2) b2.textContent = "▶️"; }
       }, 750);
     });
     const reorderSelected = (dir) => {
       const idx = st.features.findIndex((x) => x.id === st.selectedId);
       const next = idx + dir;
       if (idx < 0 || next < 0 || next >= st.features.length) return;
+      pushUndo3D();
       const [item] = st.features.splice(idx, 1);
       st.features.splice(next, 0, item);
-      renderFeatureTreeAndInspector();
-      rebuildLive3DPrimitives();
+      renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
     };
     hostEl.querySelector("#btn-tl-move-l").addEventListener("click", () => reorderSelected(-1));
     hostEl.querySelector("#btn-tl-move-r").addEventListener("click", () => reorderSelected(1));
 
-    // Menú desplegable de Primitivas (CREATE ▾)
     const primPop = hostEl.querySelector("#f360-prim-pop");
-    hostEl.querySelector("#btn-f360-prim-menu").addEventListener("click", (e) => {
-      e.stopPropagation();
-      primPop.classList.toggle("hidden");
-    });
+    hostEl.querySelector("#btn-f360-prim-menu").addEventListener("click", (e) => { e.stopPropagation(); primPop.classList.toggle("hidden"); });
     hostEl.addEventListener("click", () => primPop && primPop.classList.add("hidden"));
 
-    // Acciones del Ribbon estilo Fusion 360 (sensibles a Cara 3D o Perfil 2D seleccionado!)
-    hostEl.querySelectorAll("[data-f360-act]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const act = btn.dataset.f360Act;
-        const cur = st.features.find((x) => x.id === st.selectedId);
-        if (act === "create_sketch") {
-          openOrCreateSketch("XY");
-          return;
+    // Acciones Ribbon Fusion 360 (CREATE | MODIFY | CONSTRUCT | INSPECT)
+    const runRibbonAction = (act) => {
+      const cur = st.features.find((x) => x.id === st.selectedId);
+      if (act === "create_sketch") { startSketchFlow(); return; }
+      if (act === "extrude" || act === "revolve" || act === "shell" || act === "loft") {
+        if (st.selectedProfile) {
+          const skF = st.features.find((x) => x.id === st.selectedProfile.featureId);
+          if (skF) { createOperationFromSketchProfile(skF, act, "join", st.selectedProfile.profileIdx); return; }
         }
-        if (act === "extrude" || act === "revolve" || act === "shell" || act === "loft") {
-          // 1) Si hay un perfil plano de boceto seleccionado -> crear nueva operación 3D en la Línea de Tiempo!
-          if (st.selectedProfile) {
-            const skF = st.features.find((x) => x.id === st.selectedProfile.featureId);
-            if (skF) {
-              createOperationFromSketchProfile(skF, act, "join", st.selectedProfile.profileIdx);
-              return;
-            }
-          }
-          // 2) Si hay un boceto sin extruir (`sketch_only`) seleccionado -> crear nueva operación 3D!
-          if (cur && cur.type === "sketch_feature" && String(cur.mode_3d || "").toLowerCase() === "sketch_only") {
-            createOperationFromSketchProfile(cur, act, "join", -1);
-            return;
-          }
-          // 3) Si hay una CARA 3D seleccionada -> Extruir Cara o Vaciado desde Cara!
-          if (st.selectedFace) {
-            if (act === "extrude") { extrudeSelectedFace(false); return; }
-            if (act === "shell") { shellSelectedFace(); return; }
-          }
-          // 4) Si es una operación de boceto existente -> cambiar su modo 3D
-          if (cur && cur.type === "sketch_feature") {
-            cur.mode_3d = act;
-            st.viewMode = "design";
-            updateModeButtons();
-            renderFeatureTreeAndInspector();
-            rebuildLive3DPrimitives();
-          } else {
-            showToast(L("💡 Primero selecciona una cara 3D o crea un Boceto 2D para aplicar esta operación.", "💡 First click a 3D face or create a 2D Sketch to apply this operation."), 3200);
-          }
-          return;
+        if (cur && cur.type === "sketch_feature" && String(cur.mode_3d || "").toLowerCase() === "sketch_only") {
+          createOperationFromSketchProfile(cur, act, "join", -1); return;
         }
-        if (act === "fillet") {
-          if (cur) {
-            if (cur.type === "sketch_feature") cur.chamfer_mm = (Number(cur.chamfer_mm) || 0) > 0 ? 0 : 1.0;
-            else if (cur.type === "box") cur.fillet = (Number(cur.fillet) || 0) > 0 ? 0 : 3;
-            else cur.smooth = (Number(cur.smooth) || 0) > 0 ? 0 : 1.2;
-            renderFeatureTreeAndInspector();
-            rebuildLive3DPrimitives();
-          }
-          return;
+        if (st.selectedFace) {
+          if (act === "extrude") { extrudeSelectedFace(false); return; }
+          if (act === "shell") { shellSelectedFace(); return; }
         }
-        if (act === "combine" && cur) {
-          const ops = ["join", "cut", "intersect"];
-          cur.op = ops[(ops.indexOf(cur.op || "join") + 1) % ops.length];
-          renderFeatureTreeAndInspector();
-          rebuildLive3DPrimitives();
-          return;
+        if (cur && cur.type === "sketch_feature") {
+          pushUndo3D(); cur.mode_3d = act; st.viewMode = "design";
+          updateModeButtons(); renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
+        } else {
+          showToast(L("💡 Selecciona una cara 3D o crea un Boceto 2D primero", "💡 Select a 3D face or create a 2D Sketch first"), 2800);
         }
-        if (act === "pat_circ") {
-          hostEl.querySelector("#btn-cad-pat-circ")?.click();
-          return;
-        }
-        if (act === "mirror_x") {
-          hostEl.querySelector("#btn-cad-mirror-x")?.click();
-          return;
-        }
-      });
-    });
+        return;
+      }
+      if (act === "fillet" && cur) {
+        pushUndo3D();
+        if (cur.type === "sketch_feature") cur.chamfer_mm = (Number(cur.chamfer_mm) || 0) > 0 ? 0 : 1.0;
+        else if (cur.type === "box") cur.fillet = (Number(cur.fillet) || 0) > 0 ? 0 : 3;
+        else cur.smooth = (Number(cur.smooth) || 0) > 0 ? 0 : 1.2;
+        renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); return;
+      }
+      if (act === "combine" && cur) {
+        pushUndo3D();
+        const ops = ["join", "cut", "intersect"];
+        cur.op = ops[(ops.indexOf(cur.op || "join") + 1) % ops.length];
+        renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); return;
+      }
+      if (act === "pat_circ") { hostEl.querySelector("#btn-cad-pat-circ")?.click(); return; }
+      if (act === "mirror_x") { hostEl.querySelector("#btn-cad-mirror-x")?.click(); return; }
+      if (act === "offset_plane") {
+        pushUndo3D();
+        const basePl = st.selectedFace ? st.selectedFace.plane : "XY";
+        const baseOff = st.selectedFace ? (basePl === "XY" ? st.selectedFace.centerCad.z + 12 : basePl === "XZ" ? st.selectedFace.centerCad.y + 12 : st.selectedFace.centerCad.x + 12) : (getGlobalBoundsCad().maxZ + 10);
+        st.constructionPlanes.push({ id: uid("pl"), name: L(`Plano ${basePl} +${r1(baseOff)}mm`, `${basePl} Plane +${r1(baseOff)}mm`), basePlane: basePl, offset: r1(baseOff), visible: true });
+        st.foldersOpen.construct = true;
+        renderFeatureTreeAndInspector(); rebuildOriginAndConstructPlanes();
+        showToast(L("📐 Plano de Desfase creado (clic en el plano naranja para bocetar ahí)", "📐 Offset Plane created (click orange plane to sketch on it)"), 3000);
+        return;
+      }
+      if (act === "midplane") {
+        pushUndo3D();
+        const gb = getGlobalBoundsCad();
+        const midZ = r1(0.5 * (gb.minZ + gb.maxZ));
+        st.constructionPlanes.push({ id: uid("pl"), name: L(`Plano Medio Z=${midZ}mm`, `Midplane Z=${midZ}mm`), basePlane: "XY", offset: midZ, visible: true });
+        st.foldersOpen.construct = true;
+        renderFeatureTreeAndInspector(); rebuildOriginAndConstructPlanes();
+        showToast(L(`📐 Plano Medio creado en Z=${midZ} mm`, `📐 Midplane created at Z=${midZ} mm`), 2600);
+        return;
+      }
+      if (act === "measure") {
+        st.inspectMode = st.inspectMode === "measure" ? null : "measure";
+        st.pickingSketchPlane = false;
+        st.measurePts = []; st.measureResult = null;
+        hostEl.querySelector('[data-f360-act="measure"]')?.classList.toggle("active", st.inspectMode === "measure");
+        rebuildMeasureOverlay(); updateSelectionBanner();
+        return;
+      }
+      if (act === "section") {
+        st.section.enabled = !st.section.enabled;
+        hostEl.querySelector("#f360-section-bar")?.classList.toggle("hidden", !st.section.enabled);
+        hostEl.querySelector('[data-f360-act="section"]')?.classList.toggle("active", st.section.enabled);
+        updateSectionClipping();
+        return;
+      }
+    };
+
+    hostEl.querySelectorAll("[data-f360-act]").forEach((btn) => btn.addEventListener("click", () => runRibbonAction(btn.dataset.f360Act)));
 
     hostEl.querySelector("#cad-tpl-select").addEventListener("change", (e) => {
       const k = e.target.value;
       if (!k || !st.templates[k]) return;
+      pushUndo3D();
       st.features = deepClone(st.templates[k].features);
       st.selectedId = st.features[0]?.id || null;
       st.projectName = (isEs() ? st.templates[k].name_es : st.templates[k].name_en)
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .replace(/[^A-Za-z0-9 _-]/g, "")
-        .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, 24);
-      st.viewMode = "design";
-      st.csgStats = null;
-      st.rollbackIndex = null;
-      st.selectedFace = null;
-      st.selectedProfile = null;
-      clearFaceHighlight();
+        .normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9 _-]/g, "").replace(/\s+/g, " ").trim().slice(0, 24);
+      st.viewMode = "design"; st.csgStats = null; st.rollbackIndex = null;
+      st.selectedFace = null; st.selectedProfile = null; clearFaceHighlight();
       hostEl.querySelector("#cad-proj-name").value = st.projectName;
       e.target.value = "";
-      renderFeatureTreeAndInspector();
-      rebuildLive3DPrimitives();
-      updateModeButtons();
-      updateSelectionBanner();
+      renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); updateModeButtons(); updateSelectionBanner();
     });
 
     hostEl.querySelector("#cad-proj-select").addEventListener("change", async (e) => {
       const pid = e.target.value;
       if (!pid) return;
       try {
-        const res = await apiJson("/api/cad/projects/load", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: pid }),
-        });
-        const doc = res.project;
-        st.projectName = doc.name || pid;
-        st.features = deepClone(doc.features || []);
+        const res = await apiJson("/api/cad/projects/load", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: pid }) });
+        pushUndo3D();
+        st.projectName = res.project.name || pid;
+        st.features = deepClone(res.project.features || []);
         st.selectedId = st.features[0]?.id || null;
-        st.viewMode = "design";
-        st.rollbackIndex = null;
-        st.selectedFace = null;
-        st.selectedProfile = null;
-        clearFaceHighlight();
+        st.viewMode = "design"; st.rollbackIndex = null; st.selectedFace = null; st.selectedProfile = null; clearFaceHighlight();
         hostEl.querySelector("#cad-proj-name").value = st.projectName;
-        renderFeatureTreeAndInspector();
-        rebuildLive3DPrimitives();
-        updateModeButtons();
-        updateSelectionBanner();
+        renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); updateModeButtons(); updateSelectionBanner();
         showToast(L(`📂 Diseño "${st.projectName}" cargado`, `📂 Loaded "${st.projectName}"`), 2400);
-      } catch (err) {
-        showToast("⚠️ " + err.message, 3500);
-      }
+      } catch (err) { showToast("⚠️ " + err.message, 3500); }
       e.target.value = "";
     });
 
     hostEl.querySelector("#btn-cad-save-proj").addEventListener("click", async () => {
       try {
-        const res = await apiJson("/api/cad/projects/save", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: st.projectName, features: st.features }),
-        });
+        const res = await apiJson("/api/cad/projects/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: st.projectName, features: st.features }) });
         st.projects = res.projects || st.projects;
         const sel = hostEl.querySelector("#cad-proj-select");
-        if (sel) {
-          sel.innerHTML = `<option value="">📂 ${L("Mis CAD", "My CAD")} (${st.projects.length})</option>` +
-            st.projects.map((p) => `<option value="${p.id}">📂 ${p.name} (${p.feature_count})</option>`).join("");
-        }
-        showToast(L(`💾 Proyecto "${st.projectName}" guardado`, `💾 Saved project "${st.projectName}"`), 2600);
-      } catch (err) {
-        showToast("⚠️ " + err.message, 3500);
-      }
+        if (sel) sel.innerHTML = `<option value="">📂 ${L("Mis CAD", "My CAD")} (${st.projects.length})</option>` + st.projects.map((p) => `<option value="${p.id}">📂 ${p.name} (${p.feature_count})</option>`).join("");
+        showToast(L(`💾 Proyecto "${st.projectName}" guardado`, `💾 Saved "${st.projectName}"`), 2600);
+      } catch (err) { showToast("⚠️ " + err.message, 3500); }
     });
 
     hostEl.querySelectorAll("[data-add-prim]").forEach((btn) => {
       btn.addEventListener("click", () => {
         primPop?.classList.add("hidden");
         const ptype = btn.dataset.addPrim;
-        if (ptype === "screw_hole" && st.selectedFace) {
-          holeOnSelectedFace();
-          return;
-        }
-        if (ptype === "text" && st.selectedFace) {
-          textOnSelectedFace();
-          return;
-        }
+        if (ptype === "screw_hole" && st.selectedFace) { holeOnSelectedFace(); return; }
+        if (ptype === "text" && st.selectedFace) { textOnSelectedFace(); return; }
         const nf = makeDefaultFeature(ptype);
         insertFeatureAtTimeline(nf);
-        if (ptype === "sketch_feature") {
-          openSketchEditorFor(nf, true);
-          return;
-        }
-        updateModeButtons();
-        renderFeatureTreeAndInspector();
-        rebuildLive3DPrimitives();
-        updateSelectionBanner();
+        if (ptype === "sketch_feature") { openSketchEditorFor(nf, true); return; }
+        updateModeButtons(); renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); updateSelectionBanner();
       });
     });
 
-    hostEl.querySelectorAll("[data-cad-cam]").forEach((btn) => {
-      btn.addEventListener("click", () => setCadCameraView(btn.dataset.cadCam));
-    });
-
-    hostEl.querySelector("#btn-cad-mode-design").addEventListener("click", () => {
-      st.viewMode = "design";
-      updateModeButtons();
-      rebuildLive3DPrimitives();
-    });
-    hostEl.querySelector("#btn-cad-mode-csg").addEventListener("click", () => {
-      if (csgMesh) {
-        st.viewMode = "csg";
-        updateModeButtons();
-        rebuildLive3DPrimitives();
-      } else {
-        computeCsgPreview();
-      }
-    });
-
+    hostEl.querySelectorAll("[data-cad-cam]").forEach((btn) => btn.addEventListener("click", () => setCadCameraView(btn.dataset.cadCam)));
+    hostEl.querySelector("#btn-cad-mode-design").addEventListener("click", () => { st.viewMode = "design"; updateModeButtons(); rebuildLive3DPrimitives(); });
+    hostEl.querySelector("#btn-cad-mode-csg").addEventListener("click", () => { if (csgMesh) { st.viewMode = "csg"; updateModeButtons(); rebuildLive3DPrimitives(); } else computeCsgPreview(); });
     hostEl.querySelector("#btn-cad-preview-csg").addEventListener("click", computeCsgPreview);
     hostEl.querySelector("#btn-cad-export").addEventListener("click", exportToMiaSlicer);
 
     initCadViewport(hostEl.querySelector("#cad-canvas"), hostEl.querySelector("#cad-stage-wrap"));
     renderFeatureTreeAndInspector();
     updateSelectionBanner();
+
+    // Atajos de teclado oficiales Fusion 360 en modo 3D + Ctrl+Z / Ctrl+Y
+    unbind3DKeys();
+    key3DHandler = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+        e.preventDefault();
+        if (e.shiftKey) doRedo3D(); else doUndo3D();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+        if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+        e.preventDefault();
+        doRedo3D();
+        return;
+      }
+      if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA")) return;
+      const k = e.key.toLowerCase();
+      if (k === "e" || k === "q") runRibbonAction("extrude");
+      else if (k === "h") { if (st.selectedFace) holeOnSelectedFace(); else hostEl.querySelector('[data-add-prim="screw_hole"]')?.click(); }
+      else if (k === "f") runRibbonAction("fillet");
+      else if (k === "i") runRibbonAction("measure");
+      else if (k === "m") hostEl.querySelector('[data-cf="x"]')?.focus();
+      else if (k === "escape") {
+        st.selectedFace = null; st.selectedProfile = null; st.pickingSketchPlane = false; st.inspectMode = null;
+        clearFaceHighlight(); rebuildOriginAndConstructPlanes(); updateSelectionBanner(); rebuildLive3DPrimitives();
+      } else if ((k === "delete" || k === "backspace") && st.selectedId) {
+        pushUndo3D();
+        st.features = st.features.filter((x) => x.id !== st.selectedId);
+        st.selectedId = st.features[0]?.id || null;
+        st.selectedFace = null; st.selectedProfile = null; clearFaceHighlight();
+        renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); updateSelectionBanner();
+      }
+    };
+    window.addEventListener("keydown", key3DHandler);
   }
 
   function updateModeButtons() {
     if (!hostEl) return;
-    const bd = hostEl.querySelector("#btn-cad-mode-design");
-    const bc = hostEl.querySelector("#btn-cad-mode-csg");
-    if (bd) bd.classList.toggle("active", st.viewMode === "design");
-    if (bc) bc.classList.toggle("active", st.viewMode === "csg");
+    hostEl.querySelector("#btn-cad-mode-design")?.classList.toggle("active", st.viewMode === "design");
+    hostEl.querySelector("#btn-cad-mode-csg")?.classList.toggle("active", st.viewMode === "csg");
     const sp = hostEl.querySelector("#cad-stats-pill");
     if (sp && st.csgStats) {
       const [sx, sy, sz] = st.csgStats.exact_size_mm || [0, 0, 0];
@@ -1907,6 +2249,19 @@ export function createCadStudio({
       sp.textContent = `📏 ${sx}×${sy}×${sz} mm · ${st.csgStats.volume_cm3} cm³ (~${estG}g)`;
       sp.classList.remove("hidden");
     }
+  }
+
+  function getFeatureSvgIcon(f) {
+    if (f.type === "sketch_feature") {
+      const m = String(f.mode_3d || "extrude").toLowerCase();
+      if (m === "sketch_only") return cadIcon("sketch_tile", 16);
+      if (m === "revolve") return cadIcon("revolve", 16);
+      if (m === "shell") return cadIcon("shell", 16);
+      if (m === "loft") return cadIcon("loft", 16);
+      return f.op === "cut" ? cadIcon("cut_tile", 16) : cadIcon("extrude", 16);
+    }
+    if (f.type === "screw_hole") return cadIcon("hole", 16);
+    return f.op === "cut" ? cadIcon("cut_tile", 16) : cadIcon("primitives", 16);
   }
 
   function renderFeatureTreeAndInspector() {
@@ -1918,102 +2273,182 @@ export function createCadStudio({
     const rbPos = getRollbackPos();
     if (cntEl) cntEl.textContent = `${rbPos}/${st.features.length}`;
 
-    const icoMap = { ...Object.fromEntries(PRIMITIVE_BTNS.map((b) => [b.type, b.ico])), sketch: "📋" };
-    const getFeatIcon = (f) => {
-      if (f.type === "sketch_feature") {
-        const m = String(f.mode_3d || "extrude").toLowerCase();
-        if (m === "sketch_only") return "✏️";
-        if (m === "revolve") return "🔄";
-        if (m === "shell") return "📦";
-        if (m === "loft") return "🔀";
-        return f.op === "cut" ? "➖" : "⬆️";
-      }
-      return icoMap[f.type] || "🧊";
-    };
-    const opBadge = { join: "➕", cut: "➖", intersect: "✖️" };
-
-    // 1) Navegador estilo Fusion 360 (Origen XY/XZ/YZ + Cuerpos + Bocetos)
+    // 1) NAVEGADOR LATERAL CONTRAÍBLE ESTILO FUSION 360 (con carpetas desplegables + ojos ocultar/mostrar!)
     if (browserEl) {
-      const sketches = st.features.filter((f) => f.type === "sketch_feature");
-      browserEl.innerHTML = `
-        <div class="f360-br-title">🗂️ ${L("NAVEGADOR", "BROWSER")}</div>
-        <div class="f360-br-sec">
-          <div class="f360-br-hdr">📐 ${L("Unidades: mm", "Units: mm")}</div>
-        </div>
-        <div class="f360-br-sec">
-          <div class="f360-br-hdr">🧭 ${L("Origen (Clic = Boceto)", "Origin (Click = Sketch)")}</div>
-          <div class="f360-origin-row">
-            <button type="button" data-br-plane="XY">XY</button>
-            <button type="button" data-br-plane="XZ">XZ</button>
-            <button type="button" data-br-plane="YZ">YZ</button>
+      if (st.browserCollapsed) {
+        browserEl.innerHTML = `<button type="button" id="btn-br-toggle" class="f360-br-expand-btn" title="${L("Abrir Navegador", "Expand Browser")}">▶</button>`;
+        browserEl.querySelector("#btn-br-toggle").addEventListener("click", () => {
+          st.browserCollapsed = false;
+          hostEl.querySelector(".f360-workspace")?.classList.remove("browser-collapsed");
+          browserEl.classList.remove("collapsed");
+          renderFeatureTreeAndInspector();
+        });
+      } else {
+        const bodies = st.features.filter((f) => !(f.type === "sketch_feature" && String(f.mode_3d || "").toLowerCase() === "sketch_only"));
+        const sketches = st.features.filter((f) => f.type === "sketch_feature");
+        const allBodiesVis = bodies.some((b) => b.visible !== false);
+        const allSketchesVis = sketches.some((s) => s.visible !== false);
+
+        browserEl.innerHTML = `
+          <div class="f360-br-title">
+            <span>${L("NAVEGADOR", "BROWSER")}</span>
+            <button type="button" id="btn-br-toggle" class="f360-br-collapse-btn" title="${L("Contraer Navegador", "Collapse Browser")}">◀</button>
           </div>
-        </div>
-        <div class="f360-br-sec">
-          <div class="f360-br-hdr">🧊 ${L("Cuerpos", "Bodies")} (${st.features.length})</div>
-          <div class="f360-br-list">
-            ${st.features
-              .map(
-                (f) => `<div class="f360-br-item ${f.id === st.selectedId ? "active" : ""} ${f.visible === false ? "is-hidden" : ""}" data-br-sel="${f.id}">
-                  <span>${icoMap[f.type] || "🧊"}</span>
-                  <span class="f360-br-name">${f.name || f.type}</span>
-                  <button type="button" data-br-vis="${f.id}" title="Toggle">${f.visible === false ? "🙈" : "👁️"}</button>
-                </div>`
-              )
-              .join("")}
-          </div>
-        </div>
-        <div class="f360-br-sec">
-          <div class="f360-br-hdr">✏️ ${L("Bocetos", "Sketches")} (${sketches.length})</div>
-          <div class="f360-br-list">
+          <div class="f360-br-units">📐 ${L("Unidades: mm", "Units: mm")}</div>
+
+          <!-- Origen -->
+          <div class="f360-br-sec">
+            <div class="f360-br-hdr">
+              <button type="button" class="f360-br-fold" data-br-fold="origin">${st.foldersOpen.origin ? "▾" : "▸"} 🧭 ${L("Origen", "Origin")}</button>
+              <button type="button" id="btn-br-vis-origin" class="f360-eye-btn">${cadIcon(st.showOrigin ? "eye_open" : "eye_off", 14)}</button>
+            </div>
             ${
-              sketches.length
-                ? sketches
-                    .map(
-                      (s) => `<div class="f360-br-item ${s.id === st.selectedId ? "active" : ""}" data-br-sel="${s.id}">
-                        <span>✏️</span>
-                        <span class="f360-br-name">${s.name} (${s.plane || "XY"})</span>
-                        <button type="button" data-br-edit="${s.id}" title="${L("Editar Boceto", "Edit Sketch")}">✏️</button>
-                      </div>`
-                    )
-                    .join("")
-                : `<div class="f360-br-empty">${L("Sin bocetos", "No sketches")}</div>`
+              st.foldersOpen.origin
+                ? `<div class="f360-origin-row">
+                    <button type="button" data-br-plane="XY">XY</button>
+                    <button type="button" data-br-plane="XZ">XZ</button>
+                    <button type="button" data-br-plane="YZ">YZ</button>
+                  </div>`
+                : ""
             }
           </div>
-        </div>
-      `;
 
-      browserEl.querySelectorAll("[data-br-plane]").forEach((b) => {
-        b.addEventListener("click", () => {
-          const nf = makeDefaultFeature("sketch_feature");
-          nf.plane = b.dataset.brPlane;
-          nf.mode_3d = "sketch_only";
-          insertFeatureAtTimeline(nf);
-          openSketchEditorFor(nf, true);
-        });
-      });
-      browserEl.querySelectorAll("[data-br-sel]").forEach((row) => {
-        row.addEventListener("click", (e) => {
-          if (e.target.closest("button")) return;
-          st.selectedId = row.dataset.brSel;
+          <!-- Construcción -->
+          <div class="f360-br-sec">
+            <div class="f360-br-hdr">
+              <button type="button" class="f360-br-fold" data-br-fold="construct">${st.foldersOpen.construct ? "▾" : "▸"} ${cadIcon("offset_plane", 14)} ${L("Construcción", "Construction")} (${st.constructionPlanes.length})</button>
+            </div>
+            ${
+              st.foldersOpen.construct
+                ? `<div class="f360-br-list">
+                    ${
+                      st.constructionPlanes.length
+                        ? st.constructionPlanes
+                            .map(
+                              (cp) => `<div class="f360-br-item ${cp.visible === false ? "is-hidden" : ""}" data-br-cp="${cp.id}">
+                                <span class="f360-br-name">${cp.name}</span>
+                                <button type="button" data-br-cp-vis="${cp.id}" class="f360-eye-btn">${cadIcon(cp.visible === false ? "eye_off" : "eye_open", 13)}</button>
+                                <button type="button" data-br-cp-del="${cp.id}" class="f360-eye-btn">${cadIcon("trash", 12)}</button>
+                              </div>`
+                            )
+                            .join("")
+                        : `<div class="f360-br-empty">${L("Sin planos extra", "No extra planes")}</div>`
+                    }
+                  </div>`
+                : ""
+            }
+          </div>
+
+          <!-- Cuerpos (con ojo maestro + ojo por cuerpo!) -->
+          <div class="f360-br-sec">
+            <div class="f360-br-hdr">
+              <button type="button" class="f360-br-fold" data-br-fold="bodies">${st.foldersOpen.bodies ? "▾" : "▸"} ${cadIcon("primitives", 14)} ${L("Cuerpos", "Bodies")} (${bodies.length})</button>
+              <button type="button" id="btn-br-vis-bodies" class="f360-eye-btn" title="${L("Ocultar/Mostrar todos los cuerpos", "Toggle all bodies")}">${cadIcon(allBodiesVis ? "eye_open" : "eye_off", 14)}</button>
+            </div>
+            ${
+              st.foldersOpen.bodies
+                ? `<div class="f360-br-list">
+                    ${bodies
+                      .map(
+                        (f) => `<div class="f360-br-item ${f.id === st.selectedId ? "active" : ""} ${f.visible === false ? "is-hidden" : ""}" data-br-sel="${f.id}">
+                          ${getFeatureSvgIcon(f)}
+                          <span class="f360-br-name">${f.name || f.type}</span>
+                          <button type="button" data-br-vis="${f.id}" class="f360-eye-btn">${cadIcon(f.visible === false ? "eye_off" : "eye_open", 13)}</button>
+                        </div>`
+                      )
+                      .join("")}
+                  </div>`
+                : ""
+            }
+          </div>
+
+          <!-- Bocetos (con ojo maestro + editar directo!) -->
+          <div class="f360-br-sec">
+            <div class="f360-br-hdr">
+              <button type="button" class="f360-br-fold" data-br-fold="sketches">${st.foldersOpen.sketches ? "▾" : "▸"} ${cadIcon("sketch_tile", 14)} ${L("Bocetos", "Sketches")} (${sketches.length})</button>
+              <button type="button" id="btn-br-vis-sketches" class="f360-eye-btn" title="${L("Ocultar/Mostrar bocetos", "Toggle all sketches")}">${cadIcon(allSketchesVis ? "eye_open" : "eye_off", 14)}</button>
+            </div>
+            ${
+              st.foldersOpen.sketches
+                ? `<div class="f360-br-list">
+                    ${
+                      sketches.length
+                        ? sketches
+                            .map(
+                              (s) => `<div class="f360-br-item ${s.id === st.selectedId ? "active" : ""} ${s.visible === false ? "is-hidden" : ""}" data-br-sel="${s.id}">
+                                ${cadIcon("sketch_tile", 14)}
+                                <span class="f360-br-name">${s.name} (${s.plane || "XY"})</span>
+                                <button type="button" data-br-vis="${s.id}" class="f360-eye-btn">${cadIcon(s.visible === false ? "eye_off" : "eye_open", 13)}</button>
+                                <button type="button" data-br-edit="${s.id}" class="f360-eye-btn" title="${L("Editar Boceto", "Edit Sketch")}">✏️</button>
+                              </div>`
+                            )
+                            .join("")
+                        : `<div class="f360-br-empty">${L("Sin bocetos", "No sketches")}</div>`
+                    }
+                  </div>`
+                : ""
+            }
+          </div>
+        `;
+
+        browserEl.querySelector("#btn-br-toggle").addEventListener("click", () => {
+          st.browserCollapsed = true;
+          hostEl.querySelector(".f360-workspace")?.classList.add("browser-collapsed");
+          browserEl.classList.add("collapsed");
           renderFeatureTreeAndInspector();
-          rebuildLive3DPrimitives();
         });
-      });
-      browserEl.querySelectorAll("[data-br-vis]").forEach((b) => {
-        b.addEventListener("click", () => {
+        browserEl.querySelectorAll("[data-br-fold]").forEach((b) => b.addEventListener("click", () => {
+          const k = b.dataset.brFold;
+          st.foldersOpen[k] = !st.foldersOpen[k];
+          renderFeatureTreeAndInspector();
+        }));
+        browserEl.querySelector("#btn-br-vis-origin").addEventListener("click", () => {
+          st.showOrigin = !st.showOrigin;
+          rebuildOriginAndConstructPlanes(); renderFeatureTreeAndInspector();
+        });
+        browserEl.querySelector("#btn-br-vis-bodies").addEventListener("click", () => {
+          pushUndo3D();
+          const next = !allBodiesVis;
+          bodies.forEach((b) => (b.visible = next));
+          renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
+        });
+        browserEl.querySelector("#btn-br-vis-sketches").addEventListener("click", () => {
+          pushUndo3D();
+          const next = !allSketchesVis;
+          sketches.forEach((s) => (s.visible = next));
+          renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
+        });
+        browserEl.querySelectorAll("[data-br-plane]").forEach((b) => b.addEventListener("click", () => sketchOnPlaneOrOffset(b.dataset.brPlane, 0, b.dataset.brPlane)));
+        browserEl.querySelectorAll("[data-br-cp]").forEach((row) => row.addEventListener("click", (e) => {
+          if (e.target.closest("button")) return;
+          const cp = st.constructionPlanes.find((x) => x.id === row.dataset.brCp);
+          if (cp) sketchOnPlaneOrOffset(cp.basePlane, cp.offset, cp.name);
+        }));
+        browserEl.querySelectorAll("[data-br-cp-vis]").forEach((b) => b.addEventListener("click", () => {
+          const cp = st.constructionPlanes.find((x) => x.id === b.dataset.brCpVis);
+          if (cp) { cp.visible = cp.visible === false ? true : false; rebuildOriginAndConstructPlanes(); renderFeatureTreeAndInspector(); }
+        }));
+        browserEl.querySelectorAll("[data-br-cp-del]").forEach((b) => b.addEventListener("click", () => {
+          pushUndo3D();
+          st.constructionPlanes = st.constructionPlanes.filter((x) => x.id !== b.dataset.brCpDel);
+          rebuildOriginAndConstructPlanes(); renderFeatureTreeAndInspector();
+        }));
+        browserEl.querySelectorAll("[data-br-sel]").forEach((row) => row.addEventListener("click", (e) => {
+          if (e.target.closest("button")) return;
+          st.selectedId = row.dataset.brSel; renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
+        }));
+        browserEl.querySelectorAll("[data-br-vis]").forEach((b) => b.addEventListener("click", () => {
           const f = st.features.find((x) => x.id === b.dataset.brVis);
-          if (f) { f.visible = f.visible === false ? true : false; renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); }
-        });
-      });
-      browserEl.querySelectorAll("[data-br-edit]").forEach((b) => {
-        b.addEventListener("click", () => {
+          if (f) { pushUndo3D(); f.visible = f.visible === false ? true : false; renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); }
+        }));
+        browserEl.querySelectorAll("[data-br-edit]").forEach((b) => b.addEventListener("click", () => {
           const f = st.features.find((x) => x.id === b.dataset.brEdit);
           if (f) openSketchEditorFor(f, false);
-        });
-      });
+        }));
+      }
     }
 
-    // 2) Línea de tiempo horizontal inferior estilo Fusion 360 con Rollback Marker interactivo!
+    // 2) LÍNEA DE TIEMPO PARAMÉTRICA INFERIOR (Boceto vs Extrusión diferenciados + Rollback!)
     const tlPieces = [];
     const rbMarkerHtml = `<span class="f360-rollback-bar" title="${L("Marcador de historial (Rollback)", "History Rollback Bar")}"></span>`;
     if (rbPos === 0) tlPieces.push(rbMarkerHtml);
@@ -2024,17 +2459,19 @@ export function createCadStudio({
       const rolled = idx >= rbPos ? "is-rolled-back" : "";
       const isSkOnly = f.type === "sketch_feature" && String(f.mode_3d || "").toLowerCase() === "sketch_only";
       const opCls = isSkOnly ? "op-sketch" : `op-${f.op || "join"}`;
+      const kindTag = isSkOnly ? L("Boceto", "Sketch") : f.type === "sketch_feature" ? (f.mode_3d === "revolve" ? L("Revol.", "Rev.") : f.mode_3d === "shell" ? L("Shell", "Shell") : f.mode_3d === "loft" ? "Loft" : L("Extruir", "Extrude")) : "";
       tlPieces.push(`
-        <div class="cad-tree-row f360-tl-tile ${sel} ${hid} ${rolled} ${opCls}" data-tree-sel="${f.id}" title="${f.name || f.type} (${L("Doble clic para editar", "Double-click to edit")})">
+        <div class="cad-tree-row f360-tl-tile ${sel} ${hid} ${rolled} ${opCls}" data-tree-sel="${f.id}" title="${f.name || f.type} (${isSkOnly ? L("Doble clic = Editar Boceto", "Double-click = Edit Sketch") : L("Clic = Modificar Operación", "Click = Edit Feature")})">
           <span class="cad-tree-num">${idx + 1}</span>
-          <span class="cad-tree-ico">${getFeatIcon(f)}</span>
+          <span class="cad-tree-ico">${getFeatureSvgIcon(f)}</span>
           <span class="cad-tree-name">${f.name || f.type}</span>
+          ${kindTag ? `<span class="f360-tl-badge">${kindTag}</span>` : ""}
           <div class="cad-tree-acts">
-            <button type="button" data-tree-roll="${idx + 1}" title="${L("Retroceder historial hasta aquí", "Roll history to here")}">📍</button>
+            <button type="button" data-tree-roll="${idx + 1}" title="${L("Rollback aquí", "Roll here")}">📍</button>
             ${f.type === "sketch_feature" ? `<button type="button" data-tree-edit-sk="${f.id}" title="${L("Editar Boceto 2D", "Edit 2D Sketch")}">✏️</button>` : ""}
-            <button type="button" data-tree-vis="${f.id}" title="Toggle">${f.visible === false ? "🙈" : "👁️"}</button>
-            <button type="button" data-tree-dup="${f.id}" title="Duplicate">📋</button>
-            <button type="button" data-tree-del="${f.id}" title="Delete">🗑️</button>
+            <button type="button" data-tree-vis="${f.id}" title="Toggle">${cadIcon(f.visible === false ? "eye_off" : "eye_open", 13)}</button>
+            <button type="button" data-tree-dup="${f.id}" title="Duplicate">${cadIcon("copy", 13)}</button>
+            <button type="button" data-tree-del="${f.id}" title="Delete">${cadIcon("trash", 13)}</button>
           </div>
         </div>
       `);
@@ -2042,71 +2479,51 @@ export function createCadStudio({
     });
     treeEl.innerHTML = tlPieces.join("");
 
-    treeEl.querySelectorAll("[data-tree-roll]").forEach((b) => {
-      b.addEventListener("click", () => {
-        const pos = Number(b.dataset.treeRoll);
-        st.rollbackIndex = pos >= st.features.length ? null : pos;
-        st.selectedFace = null;
-        st.selectedProfile = null;
-        clearFaceHighlight();
-        renderFeatureTreeAndInspector();
-        rebuildLive3DPrimitives();
-        updateSelectionBanner();
-      });
-    });
-
+    treeEl.querySelectorAll("[data-tree-roll]").forEach((b) => b.addEventListener("click", () => {
+      const pos = Number(b.dataset.treeRoll);
+      st.rollbackIndex = pos >= st.features.length ? null : pos;
+      st.selectedFace = null; st.selectedProfile = null; clearFaceHighlight();
+      renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); updateSelectionBanner();
+    }));
     treeEl.querySelectorAll("[data-tree-sel]").forEach((row) => {
       row.addEventListener("click", (e) => {
         if (e.target.closest("button")) return;
-        st.selectedId = row.dataset.treeSel;
-        renderFeatureTreeAndInspector();
-        rebuildLive3DPrimitives();
+        st.selectedId = row.dataset.treeSel; renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
       });
       row.addEventListener("dblclick", (e) => {
         if (e.target.closest("button")) return;
         const f = st.features.find((x) => x.id === row.dataset.treeSel);
-        if (f && f.type === "sketch_feature") openSketchEditorFor(f, false);
+        if (!f) return;
+        if (f.type === "sketch_feature" && String(f.mode_3d || "").toLowerCase() === "sketch_only") openSketchEditorFor(f, false);
+        else { st.selectedId = f.id; renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); hostEl.querySelector('[data-cf="h"]')?.focus(); }
       });
     });
-    treeEl.querySelectorAll("[data-tree-edit-sk]").forEach((b) => {
-      b.addEventListener("click", () => {
-        const f = st.features.find((x) => x.id === b.dataset.treeEditSk);
-        if (f) openSketchEditorFor(f, false);
-      });
-    });
-    treeEl.querySelectorAll("[data-tree-vis]").forEach((b) => {
-      b.addEventListener("click", () => {
-        const f = st.features.find((x) => x.id === b.dataset.treeVis);
-        if (f) { f.visible = f.visible === false ? true : false; renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); }
-      });
-    });
-    treeEl.querySelectorAll("[data-tree-dup]").forEach((b) => {
-      b.addEventListener("click", () => {
-        const f = st.features.find((x) => x.id === b.dataset.treeDup);
-        if (f) {
-          const cp = deepClone(f);
-          cp.id = uid();
-          cp.name = (f.name || f.type) + " (2)";
-          cp.x = (Number(cp.x) || 0) + 10;
-          st.features.push(cp);
-          st.selectedId = cp.id;
-          renderFeatureTreeAndInspector();
-          rebuildLive3DPrimitives();
-        }
-      });
-    });
-    treeEl.querySelectorAll("[data-tree-del]").forEach((b) => {
-      b.addEventListener("click", () => {
-        st.features = st.features.filter((x) => x.id !== b.dataset.treeDel);
-        if (st.selectedId === b.dataset.treeDel) st.selectedId = st.features[0]?.id || null;
-        renderFeatureTreeAndInspector();
-        rebuildLive3DPrimitives();
-      });
-    });
+    treeEl.querySelectorAll("[data-tree-edit-sk]").forEach((b) => b.addEventListener("click", () => {
+      const f = st.features.find((x) => x.id === b.dataset.treeEditSk);
+      if (f) {
+        const src = f.source_sketch_id ? st.features.find((x) => x.id === f.source_sketch_id) : f;
+        openSketchEditorFor(src || f, false);
+      }
+    }));
+    treeEl.querySelectorAll("[data-tree-vis]").forEach((b) => b.addEventListener("click", () => {
+      const f = st.features.find((x) => x.id === b.dataset.treeVis);
+      if (f) { pushUndo3D(); f.visible = f.visible === false ? true : false; renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); }
+    }));
+    treeEl.querySelectorAll("[data-tree-dup]").forEach((b) => b.addEventListener("click", () => {
+      const f = st.features.find((x) => x.id === b.dataset.treeDup);
+      if (f) { const cp = deepClone(f); cp.id = uid(); cp.name = (f.name || f.type) + " (2)"; cp.x = (Number(cp.x) || 0) + 10; insertFeatureAtTimeline(cp); renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); }
+    }));
+    treeEl.querySelectorAll("[data-tree-del]").forEach((b) => b.addEventListener("click", () => {
+      pushUndo3D();
+      st.features = st.features.filter((x) => x.id !== b.dataset.treeDel);
+      if (st.selectedId === b.dataset.treeDel) st.selectedId = st.features[0]?.id || null;
+      renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
+    }));
 
+    // 3) INSPECTOR / DIÁLOGO CONTEXTUAL DE OPERACIÓN (DERECHA)
     const cur = st.features.find((x) => x.id === st.selectedId);
     if (!cur) {
-      inspEl.innerHTML = `<div class="empty-mini">${L("Selecciona o agrega una figura arriba.", "Select or add a feature above.")}</div>`;
+      inspEl.innerHTML = `<div class="empty-mini">${L("Selecciona una operación o crea un Boceto arriba.", "Select a feature or create a Sketch above.")}</div>`;
       return;
     }
 
@@ -2114,171 +2531,98 @@ export function createCadStudio({
       <label class="cad-num-field">
         <span>${label}</span>
         <input type="number" step="${step}" min="${min}" max="${max}" value="${val ?? 0}" data-cf="${key}" />
-      </label>
-    `;
+      </label>`;
 
     let dimsHtml = "";
     if (cur.type === "box") {
-      dimsHtml = `
-        <div class="cad-num-grid">
-          ${numField("w", L("Ancho W (mm)", "Width W"), cur.w, 1, 1, 250)}
-          ${numField("d", L("Fondo D (mm)", "Depth D"), cur.d, 1, 1, 250)}
-          ${numField("h", L("Alto H (mm)", "Height H"), cur.h, 1, 1, 240)}
-          ${numField("fillet", L("Redondeo R", "Fillet R"), cur.fillet || 0, 0.5, 0, 40)}
-        </div>`;
+      dimsHtml = `<div class="cad-num-grid">${numField("w", L("Ancho W", "Width W"), cur.w, 1, 1, 250)}${numField("d", L("Fondo D", "Depth D"), cur.d, 1, 1, 250)}${numField("h", L("Alto H", "Height H"), cur.h, 1, 1, 240)}${numField("fillet", L("Redondeo R", "Fillet R"), cur.fillet || 0, 0.5, 0, 40)}</div>`;
     } else if (cur.type === "cylinder") {
-      dimsHtml = `
-        <div class="cad-num-grid">
-          ${numField("diam", L("Diámetro Ø", "Diameter Ø"), cur.diam, 0.5, 1, 240)}
-          ${numField("h", L("Alto H (mm)", "Height H"), cur.h, 1, 1, 240)}
-          <label class="cad-num-field">
-            <span>${L("Forma", "Shape")}</span>
-            <select data-cf="sides">
-              <option value="0" ${!(Number(cur.sides) >= 3) ? "selected" : ""}>⭕ ${L("Redondo", "Round")}</option>
-              <option value="6" ${Number(cur.sides) === 6 ? "selected" : ""}>⬡ ${L("Hexágono (6)", "Hexagon (6)")}</option>
-              <option value="8" ${Number(cur.sides) === 8 ? "selected" : ""}>🛑 ${L("Octágono (8)", "Octagon (8)")}</option>
-              <option value="3" ${Number(cur.sides) === 3 ? "selected" : ""}>🔺 ${L("Triángulo (3)", "Triangle (3)")}</option>
-            </select>
-          </label>
-        </div>`;
+      dimsHtml = `<div class="cad-num-grid">${numField("diam", L("Diámetro Ø", "Diameter Ø"), cur.diam, 0.5, 1, 240)}${numField("h", L("Alto H", "Height H"), cur.h, 1, 1, 240)}<label class="cad-num-field"><span>${L("Forma", "Shape")}</span><select data-cf="sides"><option value="0" ${!(Number(cur.sides) >= 3) ? "selected" : ""}>${L("Redondo", "Round")}</option><option value="6" ${Number(cur.sides) === 6 ? "selected" : ""}>Hexágono (6)</option><option value="8" ${Number(cur.sides) === 8 ? "selected" : ""}>Octágono (8)</option><option value="3" ${Number(cur.sides) === 3 ? "selected" : ""}>Triángulo (3)</option></select></label></div>`;
     } else if (cur.type === "tube") {
-      dimsHtml = `
-        <div class="cad-num-grid">
-          ${numField("outer_diam", L("Ø Exterior", "Outer Ø"), cur.outer_diam, 0.5, 2, 240)}
-          ${numField("inner_diam", L("Ø Interior", "Inner Ø"), cur.inner_diam, 0.5, 0.5, 230)}
-          ${numField("h", L("Alto H (mm)", "Height H"), cur.h, 1, 1, 240)}
-        </div>`;
+      dimsHtml = `<div class="cad-num-grid">${numField("outer_diam", L("Ø Ext.", "Outer Ø"), cur.outer_diam, 0.5, 2, 240)}${numField("inner_diam", L("Ø Int.", "Inner Ø"), cur.inner_diam, 0.5, 0.5, 230)}${numField("h", L("Alto H", "Height H"), cur.h, 1, 1, 240)}</div>`;
     } else if (cur.type === "cone") {
-      dimsHtml = `
-        <div class="cad-num-grid">
-          ${numField("bottom_diam", L("Ø Base", "Bottom Ø"), cur.bottom_diam, 0.5, 0.5, 240)}
-          ${numField("top_diam", L("Ø Punta", "Top Ø"), cur.top_diam, 0.5, 0.5, 240)}
-          ${numField("h", L("Alto H (mm)", "Height H"), cur.h, 1, 1, 240)}
-        </div>`;
+      dimsHtml = `<div class="cad-num-grid">${numField("bottom_diam", L("Ø Base", "Bot. Ø"), cur.bottom_diam, 0.5, 0.5, 240)}${numField("top_diam", L("Ø Punta", "Top Ø"), cur.top_diam, 0.5, 0.5, 240)}${numField("h", L("Alto H", "Height H"), cur.h, 1, 1, 240)}</div>`;
     } else if (cur.type === "sphere") {
       dimsHtml = `<div class="cad-num-grid">${numField("diam", L("Diámetro Ø", "Diameter Ø"), cur.diam, 1, 2, 200)}</div>`;
     } else if (cur.type === "wedge") {
-      dimsHtml = `
-        <div class="cad-num-grid">
-          ${numField("w", L("Ancho W", "Width W"), cur.w, 1, 1, 240)}
-          ${numField("d", L("Fondo D", "Depth D"), cur.d, 1, 1, 240)}
-          ${numField("h", L("Alto H", "Height H"), cur.h, 1, 1, 240)}
-        </div>`;
+      dimsHtml = `<div class="cad-num-grid">${numField("w", "W", cur.w, 1, 1, 240)}${numField("d", "D", cur.d, 1, 1, 240)}${numField("h", "H", cur.h, 1, 1, 240)}</div>`;
     } else if (cur.type === "screw_hole") {
-      dimsHtml = `
-        <div class="cad-num-grid">
-          <label class="cad-num-field">
-            <span>${L("Tornillo", "Metric Bolt")}</span>
-            <select data-cf="metric">
-              ${["M2", "M2.5", "M3", "M4", "M5", "M6", "M8"].map((m) => `<option value="${m}" ${cur.metric === m ? "selected" : ""}>${m}</option>`).join("")}
-            </select>
-          </label>
-          <label class="cad-num-field">
-            <span>${L("Tipo Cabeza", "Head Style")}</span>
-            <select data-cf="head_type">
-              <option value="through" ${cur.head_type === "through" ? "selected" : ""}>${L("Pasante", "Through")}</option>
-              <option value="countersink" ${cur.head_type === "countersink" ? "selected" : ""}>${L("Avellanado 90°", "Countersink")}</option>
-              <option value="counterbore" ${cur.head_type === "counterbore" ? "selected" : ""}>${L("Caja Cilíndrica", "Counterbore")}</option>
-              <option value="hex_nut" ${cur.head_type === "hex_nut" ? "selected" : ""}>${L("Tuerca Hex", "Hex Nut Trap")}</option>
-            </select>
-          </label>
-          ${numField("h", L("Largo H (mm)", "Length H"), cur.h, 1, 2, 180)}
-        </div>`;
+      dimsHtml = `<div class="cad-num-grid"><label class="cad-num-field"><span>${L("Tornillo", "Bolt")}</span><select data-cf="metric">${["M2", "M2.5", "M3", "M4", "M5", "M6", "M8"].map((m) => `<option value="${m}" ${cur.metric === m ? "selected" : ""}>${m}</option>`).join("")}</select></label><label class="cad-num-field"><span>${L("Cabeza", "Head")}</span><select data-cf="head_type"><option value="through" ${cur.head_type === "through" ? "selected" : ""}>${L("Pasante", "Through")}</option><option value="countersink" ${cur.head_type === "countersink" ? "selected" : ""}>${L("Avellanado", "Countersink")}</option><option value="counterbore" ${cur.head_type === "counterbore" ? "selected" : ""}>${L("Caja Cil.", "Counterbore")}</option><option value="hex_nut" ${cur.head_type === "hex_nut" ? "selected" : ""}>${L("Tuerca Hex", "Hex Nut")}</option></select></label>${numField("h", L("Largo H", "Length H"), cur.h, 1, 2, 180)}</div>`;
     } else if (cur.type === "text") {
-      dimsHtml = `
-        <div class="st-field" style="margin-bottom:6px">
-          <input type="text" class="st-input" maxlength="16" value="${cur.text || "PRO"}" data-cf-str="text" />
-        </div>
-        <div class="cad-num-grid">
-          ${numField("w", L("Ancho W", "Width W"), cur.w, 2, 10, 180)}
-          ${numField("d", L("Alto Letra D", "Text D"), cur.d, 1, 6, 80)}
-          ${numField("h", L("Relieve H", "Depth H"), cur.h, 0.4, 0.8, 20)}
-        </div>`;
+      dimsHtml = `<div class="st-field" style="margin-bottom:6px"><input type="text" class="st-input" maxlength="16" value="${cur.text || "PRO"}" data-cf-str="text" /></div><div class="cad-num-grid">${numField("w", "W", cur.w, 2, 10, 180)}${numField("d", "D", cur.d, 1, 6, 80)}${numField("h", "H", cur.h, 0.4, 0.8, 20)}</div>`;
     } else if (cur.type === "sketch_feature") {
       const m3d = String(cur.mode_3d || "extrude").toLowerCase();
       const entCount = (cur.entities || []).length;
       const solidProfs = (cur.entities || []).filter((e) => String(e.role || "add").toLowerCase() !== "hole").length;
       const plane = String(cur.plane || "XY").toUpperCase();
+      const extType = String(cur.extent_type || "distance");
+      const otherTargets = st.features.filter((x) => x.id !== cur.id && !(x.type === "sketch_feature" && String(x.mode_3d || "").toLowerCase() === "sketch_only"));
+
       const modeFields =
         m3d === "sketch_only"
-          ? `<div class="sk-mode-hint">🟦 ${L(`Boceto plano listo (${solidProfs} perfil(es)) · Haz clic en un perfil azul en el visor 3D o elige abajo qué operación 3D crear:`, `Flat 2D sketch ready (${solidProfs} profile(s)) · Click a blue profile in 3D or choose a 3D operation below:`)}</div>`
+          ? `<div class="sk-mode-hint">🟦 ${L(`Boceto plano (${solidProfs} perfil) · Selecciona un perfil azul en 3D o elige qué operación crear:`, `Flat sketch (${solidProfs} profile) · Click a blue profile in 3D or pick an operation:`)}</div>`
           : m3d === "revolve"
-          ? `<div class="cad-num-grid">
-               ${numField("revolve_deg", L("Ángulo Rev (°)", "Revolve Angle (°)"), cur.revolve_deg ?? 360, 15, 15, 360)}
-               ${numField("offset_mm", L("Offset 2D (mm)", "2D Offset (mm)"), cur.offset_mm || 0, 0.5, -10, 20)}
-             </div>
-             <div class="sk-mode-hint">💡 ${L("Gira el perfil 2D alrededor del eje vertical azul (U = 0).", "Revolves the 2D profile around the vertical blue axis (U = 0).")}</div>`
+          ? `<div class="cad-num-grid">${numField("revolve_deg", L("Ángulo Rev°", "Angle°"), cur.revolve_deg ?? 360, 15, 15, 360)}${numField("offset_mm", "Offset 2D", cur.offset_mm || 0, 0.5, -10, 20)}</div>`
           : m3d === "shell"
-          ? `<div class="cad-num-grid">
-               ${numField("h", L("Alto H (mm)", "Height H"), cur.h ?? 22, 1, 2, 220)}
-               ${numField("wall_mm", L("Pared (mm)", "Wall (mm)"), cur.wall_mm ?? 2.6, 0.2, 1, 15)}
-               ${numField("floor_mm", L("Piso (mm)", "Floor (mm)"), cur.floor_mm ?? 2.4, 0.2, 0.8, 25)}
-               ${numField("offset_mm", L("Offset 2D", "2D Offset"), cur.offset_mm || 0, 0.5, -10, 20)}
-             </div>`
+          ? `<div class="cad-num-grid">${numField("h", L("Alto H", "Height H"), cur.h ?? 22, 1, 2, 220)}${numField("wall_mm", L("Pared", "Wall"), cur.wall_mm ?? 2.6, 0.2, 1, 15)}${numField("floor_mm", L("Piso", "Floor"), cur.floor_mm ?? 2.4, 0.2, 0.8, 25)}${numField("offset_mm", "Offset", cur.offset_mm || 0, 0.5, -10, 20)}</div>`
           : m3d === "loft"
-          ? `<div class="cad-num-grid">
-               ${numField("h", L("Alto H (mm)", "Height H"), cur.h ?? 24, 1, 2, 220)}
-               ${numField("top_scale", L("Escala Tapa", "Top Scale"), cur.top_scale ?? 0.65, 0.05, 0.2, 2.2)}
-               ${numField("offset_mm", L("Offset 2D", "2D Offset"), cur.offset_mm || 0, 0.5, -10, 20)}
-             </div>`
-          : `<div class="cad-num-grid">
-               ${numField("h", L("Extrusión H", "Extrude H"), cur.h ?? 10, 1, 1, 220)}
-               ${numField("taper_deg", L("Ángulo Taper°", "Taper Angle°"), cur.taper_deg || 0, 1, -35, 35)}
-               ${numField("chamfer_mm", L("Chaflán 45°", "45° Chamfer"), cur.chamfer_mm || 0, 0.2, 0, 12)}
-               ${numField("offset_mm", L("Offset 2D", "2D Offset"), cur.offset_mm || 0, 0.5, -10, 20)}
-             </div>`;
+          ? `<div class="cad-num-grid">${numField("h", L("Alto H", "Height H"), cur.h ?? 24, 1, 2, 220)}${numField("top_scale", L("Escala Tapa", "Top Scale"), cur.top_scale ?? 0.65, 0.05, 0.2, 2.2)}${numField("offset_mm", "Offset", cur.offset_mm || 0, 0.5, -10, 20)}</div>`
+          : `
+            <!-- Opciones Fusion 360 de EXTENSIÓN (Distancia / Hasta Objeto / Todo + Invertir + Simétrico) -->
+            <div class="cad-num-grid">
+              <label class="cad-num-field">
+                <span>${L("Tipo Extensión", "Extent Type")}</span>
+                <select data-cf="extent_type" id="cad-extent-sel">
+                  <option value="distance" ${extType === "distance" ? "selected" : ""}>${L("Distancia", "Distance")}</option>
+                  <option value="to_object" ${extType === "to_object" ? "selected" : ""}>${L("Hasta Objeto", "To Object")}</option>
+                  <option value="all" ${extType === "all" ? "selected" : ""}>${L("Todo", "All")}</option>
+                </select>
+              </label>
+              ${
+                extType === "to_object"
+                  ? `<label class="cad-num-field">
+                       <span>${L("Objeto Destino", "Target Body")}</span>
+                       <select data-cf="extent_target_id" id="cad-extent-target">
+                         <option value="">${L("Elegir cuerpo...", "Pick body...")}</option>
+                         ${otherTargets.map((o) => `<option value="${o.id}" ${cur.extent_target_id === o.id ? "selected" : ""}>${o.name || o.type}</option>`).join("")}
+                       </select>
+                     </label>`
+                  : numField("h", L("Distancia H", "Distance H"), cur.h ?? 10, 1, 1, 220)
+              }
+            </div>
+            <div class="cad-quick-row" style="grid-template-columns:1fr 1fr">
+              <button type="button" id="btn-ext-flip">⇄ ${L("Invertir Dirección", "Flip Direction")}</button>
+              <button type="button" id="btn-ext-sym" class="${cur.symmetric ? "active" : ""}">⇳ ${L("Simétrico", "Symmetric")}</button>
+            </div>
+            <div class="cad-num-grid">
+              ${numField("taper_deg", L("Taper°", "Taper°"), cur.taper_deg || 0, 1, -35, 35)}
+              ${numField("chamfer_mm", L("Chaflán 45°", "Chamfer"), cur.chamfer_mm || 0, 0.2, 0, 12)}
+              ${numField("offset_mm", "Offset 2D", cur.offset_mm || 0, 0.5, -10, 20)}
+            </div>`;
 
       dimsHtml = `
         <div class="cad-sketch-converter">
           <div class="cad-sk-conv-head">
             <div>
-              <strong>✏️ ${m3d === "sketch_only" ? L("Boceto 2D (Sin extruir)", "2D Sketch (Un-extruded)") : L("Operación desde Boceto 2D", "2D Sketch Operation")}</strong>
+              <strong>${m3d === "sketch_only" ? L("Boceto 2D (Sin extruir)", "2D Sketch (Un-extruded)") : L("Operación 3D (Fusion)", "3D Operation (Fusion)")}</strong>
               <small>${entCount} ${L("trazos", "entities")} · ${L("Plano", "Plane")} ${plane}</small>
             </div>
             <button type="button" id="btn-cad-edit-sketch" class="btn-confirm-go cad-edit-sk-btn">
-              ✏️ ${L("Editar Boceto 2D", "Edit 2D Sketch")}
+              ✏️ ${L("Editar Boceto", "Edit Sketch")}
             </button>
           </div>
-
-          <div class="cad-sec-lbl">${m3d === "sketch_only" ? L("🚀 Crear Operación 3D desde este Boceto:", "🚀 Create 3D Operation from Sketch:") : L("🔄 Operación 3D:", "🔄 3D Operation:")}</div>
           <div class="cad-mode3d-pills">
-            <button type="button" class="${m3d === "extrude" ? "active" : ""}" data-set-mode3d="extrude">⬆️ ${L("Extruir", "Extrude")}</button>
-            <button type="button" class="${m3d === "revolve" ? "active" : ""}" data-set-mode3d="revolve">🔄 ${L("Revolución", "Revolve")}</button>
-            <button type="button" class="${m3d === "shell" ? "active" : ""}" data-set-mode3d="shell">📦 ${L("Carcasa", "Shell")}</button>
-            <button type="button" class="${m3d === "loft" ? "active" : ""}" data-set-mode3d="loft">🔀 ${L("Loft", "Loft")}</button>
+            <button type="button" class="${m3d === "extrude" ? "active" : ""}" data-set-mode3d="extrude">${cadIcon("extrude", 14)} ${L("Extruir", "Extrude")}</button>
+            <button type="button" class="${m3d === "revolve" ? "active" : ""}" data-set-mode3d="revolve">${cadIcon("revolve", 14)} ${L("Revolución", "Revolve")}</button>
+            <button type="button" class="${m3d === "shell" ? "active" : ""}" data-set-mode3d="shell">${cadIcon("shell", 14)} ${L("Carcasa", "Shell")}</button>
+            <button type="button" class="${m3d === "loft" ? "active" : ""}" data-set-mode3d="loft">${cadIcon("loft", 14)} Loft</button>
           </div>
-
           ${modeFields}
-
           ${
             m3d !== "revolve"
-              ? `<div class="cad-num-grid" style="margin-top:6px">
-                   <label class="cad-num-field">
-                     <span>${L("Plano de Boceto", "Sketch Plane")}</span>
-                     <select data-cf="plane">
-                       <option value="XY" ${plane === "XY" ? "selected" : ""}>XY (${L("Planta / Top", "Top")})</option>
-                       <option value="XZ" ${plane === "XZ" ? "selected" : ""}>XZ (${L("Frente / Front", "Front")})</option>
-                       <option value="YZ" ${plane === "YZ" ? "selected" : ""}>YZ (${L("Perfil / Right", "Right")})</option>
-                     </select>
-                   </label>
-                 </div>`
+              ? `<div class="cad-num-grid" style="margin-top:4px"><label class="cad-num-field"><span>${L("Plano", "Plane")}</span><select data-cf="plane"><option value="XY" ${plane === "XY" ? "selected" : ""}>XY (${L("Planta", "Top")})</option><option value="XZ" ${plane === "XZ" ? "selected" : ""}>XZ (${L("Frente", "Front")})</option><option value="YZ" ${plane === "YZ" ? "selected" : ""}>YZ (${L("Perfil", "Right")})</option></select></label></div>`
               : ""
           }
-        </div>`;
-    } else if (cur.type === "sketch") {
-      dimsHtml = `
-        <div class="cad-sketch-box">
-          <div class="cad-sketch-head">
-            <span>📋 ${L("Toca la rejilla (paso 5 mm) para dibujar tu perfil 2D:", "Tap grid (5mm snap) to plot your 2D profile:")}</span>
-            <div style="display:flex;gap:4px">
-              <button type="button" id="btn-sk-undo" class="st-tool-chip">↩️</button>
-              <button type="button" id="btn-sk-clear" class="st-tool-chip">🧹</button>
-            </div>
-          </div>
-          <canvas id="cad-sketch-canvas" width="220" height="220" class="cad-sketch-canvas"></canvas>
-          <div class="cad-num-grid" style="margin-top:6px">
-            ${numField("h", L("Extrusión H (mm)", "Extrude H (mm)"), cur.h, 1, 1, 200)}
-          </div>
         </div>`;
     }
 
@@ -2296,24 +2640,16 @@ export function createCadStudio({
       ${dimsHtml}
 
       <div class="cad-sec-lbl">${L("📍 Posición (mm)", "📍 Position (mm)")}</div>
-      <div class="cad-num-grid">
-        ${numField("x", "X", cur.x, 1)}
-        ${numField("y", "Y", cur.y, 1)}
-        ${numField("z", "Z", cur.z, 1)}
-      </div>
+      <div class="cad-num-grid">${numField("x", "X", cur.x, 1)}${numField("y", "Y", cur.y, 1)}${numField("z", "Z", cur.z, 1)}</div>
       <div class="cad-quick-row">
-        <button type="button" id="btn-cad-center">🎯 ${L("Centrar XY", "Center XY")}</button>
+        <button type="button" id="btn-cad-center">🎯 ${L("Centrar", "Center")}</button>
         <button type="button" id="btn-cad-ground">⬇️ Z=0</button>
-        <button type="button" id="btn-cad-mirror-x">🪞 ${L("Espejo X", "Mirror X")}</button>
-        <button type="button" id="btn-cad-mirror-y">🪞 ${L("Espejo Y", "Mirror Y")}</button>
+        <button type="button" id="btn-cad-mirror-x">🪞 X</button>
+        <button type="button" id="btn-cad-mirror-y">🪞 Y</button>
       </div>
 
       <div class="cad-sec-lbl">${L("🔄 Rotación (°)", "🔄 Rotation (°)")}</div>
-      <div class="cad-num-grid">
-        ${numField("rx", "RX°", cur.rx || 0, 15, -360, 360)}
-        ${numField("ry", "RY°", cur.ry || 0, 15, -360, 360)}
-        ${numField("rz", "RZ°", cur.rz || 0, 15, -360, 360)}
-      </div>
+      <div class="cad-num-grid">${numField("rx", "RX°", cur.rx || 0, 15, -360, 360)}${numField("ry", "RY°", cur.ry || 0, 15, -360, 360)}${numField("rz", "RZ°", cur.rz || 0, 15, -360, 360)}</div>
       <div class="cad-quick-row">
         <button type="button" data-rot-step="rx">+90° X</button>
         <button type="button" data-rot-step="ry">+90° Y</button>
@@ -2321,39 +2657,36 @@ export function createCadStudio({
         <button type="button" id="btn-cad-rot-zero">0°</button>
       </div>
 
-      <div class="cad-sec-lbl">${L("🔁 Matrices Fusion (Repetir Pieza/Barreno)", "🔁 Fusion Patterns (Repeat Feature)")}</div>
+      <div class="cad-sec-lbl">${L("🔁 Patrones Fusion", "🔁 Fusion Patterns")}</div>
       <div class="cad-pattern-row">
-        <input id="cad-pat-n" type="number" min="2" max="12" value="4" title="${L("Cantidad", "Count")}" />
+        <input id="cad-pat-n" type="number" min="2" max="12" value="4" />
         <button type="button" id="btn-cad-pat-circ">🔁 ${L("Circular", "Circular")}</button>
-        <input id="cad-pat-step" type="number" min="4" max="120" value="20" title="${L("Paso mm", "Step mm")}" />
-        <button type="button" id="btn-cad-pat-rect">▦ ${L("Grid 2×2", "2×2 Grid")}</button>
+        <input id="cad-pat-step" type="number" min="4" max="120" value="20" />
+        <button type="button" id="btn-cad-pat-rect">▦ Grid 2×2</button>
       </div>
 
       ${
         (cur.op || "join") === "join"
           ? `<div class="cad-spool-bar">
-              <span>🎨 ${L("Color U1:", "U1 Spool:")}</span>
-              ${[1, 2, 3, 4]
-                .map(
-                  (sp) =>
-                    `<button type="button" class="mc-mini-spool ${(cur.spool || 1) === sp ? "active" : ""}" style="--sp:${spools[sp - 1]}" data-set-spool="${sp}">${sp}</button>`
-                )
-                .join("")}
-              <label class="cad-smooth-lbl">
-                <span>${L("Unión suave:", "Fillet blend:")}</span>
-                <input type="number" step="0.5" min="0" max="5" value="${cur.smooth || 0}" data-cf="smooth" style="width:52px" />
-              </label>
+              <span>🎨 U1:</span>
+              ${[1, 2, 3, 4].map((sp) => `<button type="button" class="mc-mini-spool ${(cur.spool || 1) === sp ? "active" : ""}" style="--sp:${spools[sp - 1]}" data-set-spool="${sp}">${sp}</button>`).join("")}
+              <label class="cad-smooth-lbl"><span>${L("Fillet:", "Blend:")}</span><input type="number" step="0.5" min="0" max="5" value="${cur.smooth || 0}" data-cf="smooth" style="width:48px" /></label>
             </div>`
           : ""
       }
     `;
 
     // Bind Inspector controls
-    const STR_SELECTS = new Set(["metric", "head_type", "plane", "mode_3d"]);
+    const STR_SELECTS = new Set(["metric", "head_type", "plane", "mode_3d", "extent_type", "extent_target_id"]);
     inspEl.querySelectorAll("[data-cf]").forEach((inp) => {
-      const handler = () => {
+      const handler = (ev) => {
         const k = inp.dataset.cf;
+        if (ev.type === "change") pushUndo3D();
         cur[k] = inp.tagName === "SELECT" && STR_SELECTS.has(k) ? inp.value : Number(inp.value);
+        if (k === "extent_type" || k === "extent_target_id") {
+          applyExtrudeExtent(cur);
+          renderFeatureTreeAndInspector();
+        }
         st.viewMode = "design";
         updateModeButtons();
         rebuildLive3DPrimitives();
@@ -2362,197 +2695,89 @@ export function createCadStudio({
       inp.addEventListener("change", handler);
     });
 
-    const btnEditSk = inspEl.querySelector("#btn-cad-edit-sketch");
-    if (btnEditSk) {
-      btnEditSk.addEventListener("click", () => openSketchEditorFor(cur, false));
-    }
-    inspEl.querySelectorAll("[data-set-mode3d]").forEach((b) => {
-      b.addEventListener("click", () => {
-        const nextMode = b.dataset.setMode3d;
-        // Si es un boceto plano sin extruir (`sketch_only`), crea una NUEVA operación 3D en la Línea de Tiempo!
-        if (String(cur.mode_3d || "").toLowerCase() === "sketch_only") {
-          const pIdx = st.selectedProfile && st.selectedProfile.featureId === cur.id ? st.selectedProfile.profileIdx : -1;
-          createOperationFromSketchProfile(cur, nextMode, "join", pIdx);
-          return;
-        }
-        cur.mode_3d = nextMode;
-        st.viewMode = "design";
-        updateModeButtons();
-        renderFeatureTreeAndInspector();
-        rebuildLive3DPrimitives();
-      });
-    });
-    inspEl.querySelectorAll("[data-cf-str]").forEach((inp) => {
-      inp.addEventListener("input", () => {
-        cur[inp.dataset.cfStr] = inp.value;
-        const rowName = treeEl.querySelector(`[data-tree-sel="${cur.id}"] .cad-tree-name`);
-        if (rowName && inp.dataset.cfStr === "name") rowName.textContent = inp.value || cur.type;
-      });
-    });
-    inspEl.querySelectorAll("[data-set-op]").forEach((b) => {
-      b.addEventListener("click", () => {
-        cur.op = b.dataset.setOp;
-        st.viewMode = "design";
-        updateModeButtons();
-        renderFeatureTreeAndInspector();
-        rebuildLive3DPrimitives();
-      });
-    });
-    inspEl.querySelectorAll("[data-set-spool]").forEach((b) => {
-      b.addEventListener("click", () => {
-        cur.spool = Number(b.dataset.setSpool);
-        renderFeatureTreeAndInspector();
-        rebuildLive3DPrimitives();
-      });
-    });
-    inspEl.querySelector("#btn-cad-center").addEventListener("click", () => {
-      cur.x = 0; cur.y = 0;
+    inspEl.querySelector("#btn-ext-flip")?.addEventListener("click", () => {
+      pushUndo3D();
+      const h = Number(cur.h) || 10;
+      const pl = String(cur.plane || "XY").toUpperCase();
+      cur.op = cur.op === "cut" ? "join" : "cut";
+      if (pl === "XY") cur.z = r1((Number(cur.z) || 0) + (cur.op === "cut" ? -h : h));
       renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
     });
-    inspEl.querySelector("#btn-cad-ground").addEventListener("click", () => {
-      cur.z = 0;
+    inspEl.querySelector("#btn-ext-sym")?.addEventListener("click", () => {
+      pushUndo3D();
+      cur.symmetric = !cur.symmetric;
+      const h = Number(cur.h) || 10;
+      if (cur.symmetric) { cur.h = r1(h * 2); cur.z = r1((Number(cur.z) || 0) - h); }
+      else { cur.h = Math.max(2, r1(h * 0.5)); cur.z = r1((Number(cur.z) || 0) + cur.h); }
       renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
     });
+
+    inspEl.querySelector("#btn-cad-edit-sketch")?.addEventListener("click", () => {
+      const src = cur.source_sketch_id ? st.features.find((x) => x.id === cur.source_sketch_id) : cur;
+      openSketchEditorFor(src || cur, false);
+    });
+    inspEl.querySelectorAll("[data-set-mode3d]").forEach((b) => b.addEventListener("click", () => {
+      const nextMode = b.dataset.setMode3d;
+      if (String(cur.mode_3d || "").toLowerCase() === "sketch_only") {
+        const pIdx = st.selectedProfile && st.selectedProfile.featureId === cur.id ? st.selectedProfile.profileIdx : -1;
+        createOperationFromSketchProfile(cur, nextMode, "join", pIdx);
+        return;
+      }
+      pushUndo3D();
+      cur.mode_3d = nextMode; st.viewMode = "design";
+      updateModeButtons(); renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
+    }));
+    inspEl.querySelectorAll("[data-cf-str]").forEach((inp) => inp.addEventListener("input", () => {
+      cur[inp.dataset.cfStr] = inp.value;
+      const rowName = treeEl.querySelector(`[data-tree-sel="${cur.id}"] .cad-tree-name`);
+      if (rowName && inp.dataset.cfStr === "name") rowName.textContent = inp.value || cur.type;
+    }));
+    inspEl.querySelectorAll("[data-set-op]").forEach((b) => b.addEventListener("click", () => {
+      pushUndo3D(); cur.op = b.dataset.setOp; st.viewMode = "design";
+      updateModeButtons(); renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
+    }));
+    inspEl.querySelectorAll("[data-set-spool]").forEach((b) => b.addEventListener("click", () => {
+      pushUndo3D(); cur.spool = Number(b.dataset.setSpool); renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
+    }));
+    inspEl.querySelector("#btn-cad-center").addEventListener("click", () => { pushUndo3D(); cur.x = 0; cur.y = 0; renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); });
+    inspEl.querySelector("#btn-cad-ground").addEventListener("click", () => { pushUndo3D(); cur.z = 0; renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); });
     inspEl.querySelector("#btn-cad-mirror-x").addEventListener("click", () => {
-      const cp = deepClone(cur);
-      cp.id = uid();
-      cp.name = (cur.name || cur.type) + " (MirX)";
-      cp.x = -(Number(cur.x) || 0);
-      st.features.push(cp);
-      st.selectedId = cp.id;
-      renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
+      const cp = deepClone(cur); cp.id = uid(); cp.name = (cur.name || cur.type) + " (MirX)"; cp.x = -(Number(cur.x) || 0);
+      insertFeatureAtTimeline(cp); renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
     });
     inspEl.querySelector("#btn-cad-mirror-y").addEventListener("click", () => {
-      const cp = deepClone(cur);
-      cp.id = uid();
-      cp.name = (cur.name || cur.type) + " (MirY)";
-      cp.y = -(Number(cur.y) || 0);
-      st.features.push(cp);
-      st.selectedId = cp.id;
-      renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
+      const cp = deepClone(cur); cp.id = uid(); cp.name = (cur.name || cur.type) + " (MirY)"; cp.y = -(Number(cur.y) || 0);
+      insertFeatureAtTimeline(cp); renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
     });
-    inspEl.querySelectorAll("[data-rot-step]").forEach((b) => {
-      b.addEventListener("click", () => {
-        const ax = b.dataset.rotStep;
-        cur[ax] = ((Number(cur[ax]) || 0) + 90) % 360;
-        renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
-      });
-    });
-    inspEl.querySelector("#btn-cad-rot-zero").addEventListener("click", () => {
-      cur.rx = 0; cur.ry = 0; cur.rz = 0;
-      renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
-    });
-
-    // Matrices Fusion 360: Circular (alrededor del origen 0,0) y Rectangular (2x2 con paso mm)
+    inspEl.querySelectorAll("[data-rot-step]").forEach((b) => b.addEventListener("click", () => {
+      pushUndo3D(); cur[b.dataset.rotStep] = ((Number(cur[b.dataset.rotStep]) || 0) + 90) % 360; renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
+    }));
+    inspEl.querySelector("#btn-cad-rot-zero").addEventListener("click", () => { pushUndo3D(); cur.rx = 0; cur.ry = 0; cur.rz = 0; renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); });
     inspEl.querySelector("#btn-cad-pat-circ").addEventListener("click", () => {
+      pushUndo3D();
       const n = Math.max(2, Math.min(12, Number(inspEl.querySelector("#cad-pat-n")?.value) || 4));
-      const x0 = Number(cur.x) || 0;
-      const y0 = Number(cur.y) || 0;
+      const x0 = Number(cur.x) || 0, y0 = Number(cur.y) || 0;
       for (let k = 1; k < n; k++) {
-        const deg = (360 / n) * k;
-        const rad = (deg * Math.PI) / 180;
-        const cp = deepClone(cur);
-        cp.id = uid();
-        cp.name = `${cur.name || cur.type} (${k + 1}/${n})`;
-        cp.x = Math.round((x0 * Math.cos(rad) - y0 * Math.sin(rad)) * 10) / 10;
-        cp.y = Math.round((x0 * Math.sin(rad) + y0 * Math.cos(rad)) * 10) / 10;
-        cp.rz = Math.round((((Number(cur.rz) || 0) + deg) % 360) * 10) / 10;
+        const deg = (360 / n) * k, rad = (deg * Math.PI) / 180, cp = deepClone(cur);
+        cp.id = uid(); cp.name = `${cur.name || cur.type} (${k + 1}/${n})`;
+        cp.x = r1(x0 * Math.cos(rad) - y0 * Math.sin(rad));
+        cp.y = r1(x0 * Math.sin(rad) + y0 * Math.cos(rad));
+        cp.rz = r1(((Number(cur.rz) || 0) + deg) % 360);
         st.features.push(cp);
       }
-      renderFeatureTreeAndInspector();
-      rebuildLive3DPrimitives();
-      showToast(L(`🔁 Matriz Circular ×${n} creada`, `🔁 Created ${n}× Circular Pattern`), 2400);
+      renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
+      showToast(L(`🔁 Matriz Circular ×${n} creada`, `🔁 ${n}× Circular Pattern created`), 2200);
     });
     inspEl.querySelector("#btn-cad-pat-rect").addEventListener("click", () => {
+      pushUndo3D();
       const step = Math.max(4, Math.min(120, Number(inspEl.querySelector("#cad-pat-step")?.value) || 20));
-      const offsets = [[step, 0], [0, step], [step, step]];
-      offsets.forEach(([dx, dy], idx) => {
-        const cp = deepClone(cur);
-        cp.id = uid();
-        cp.name = `${cur.name || cur.type} [G${idx + 2}]`;
-        cp.x = Math.round(((Number(cur.x) || 0) + dx) * 10) / 10;
-        cp.y = Math.round(((Number(cur.y) || 0) + dy) * 10) / 10;
-        st.features.push(cp);
+      [[step, 0], [0, step], [step, step]].forEach(([dx, dy], idx) => {
+        const cp = deepClone(cur); cp.id = uid(); cp.name = `${cur.name || cur.type} [G${idx + 2}]`;
+        cp.x = r1((Number(cur.x) || 0) + dx); cp.y = r1((Number(cur.y) || 0) + dy); st.features.push(cp);
       });
-      renderFeatureTreeAndInspector();
-      rebuildLive3DPrimitives();
-      showToast(L(`▦ Matriz Grid 2×2 (paso ${step} mm) creada`, `▦ Created 2×2 Grid Pattern (${step} mm step)`), 2400);
+      renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
+      showToast(L(`▦ Matriz 2×2 (${step} mm) creada`, `▦ 2×2 Grid (${step} mm) created`), 2200);
     });
-
-    // Editor interactivo de Boceto 2D en mm
-    if (cur.type === "sketch") {
-      bindSketchPad(cur, inspEl);
-    }
-  }
-
-  function bindSketchPad(cur, inspEl) {
-    const cv = inspEl.querySelector("#cad-sketch-canvas");
-    if (!cv) return;
-    const ctx = cv.getContext("2d");
-    const W = cv.width;
-    const H = cv.height;
-    const rangeMm = 80; // 0..80 mm
-
-    function drawSketch() {
-      ctx.clearRect(0, 0, W, H);
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, W, H);
-      // Rejilla cada 5 mm
-      ctx.strokeStyle = "#ece9f7";
-      ctx.lineWidth = 1;
-      for (let mm = 0; mm <= rangeMm; mm += 5) {
-        const p = (mm / rangeMm) * W;
-        ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, H); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(W, p); ctx.stroke();
-      }
-      const pts = cur.points || [];
-      if (pts.length >= 2) {
-        ctx.fillStyle = "rgba(132, 94, 247, 0.22)";
-        ctx.strokeStyle = "#6340cf";
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        pts.forEach((p, idx) => {
-          const sx = (p[0] / rangeMm) * W;
-          const sy = H - (p[1] / rangeMm) * H;
-          if (idx === 0) ctx.moveTo(sx, sy);
-          else ctx.lineTo(sx, sy);
-        });
-        if (pts.length >= 3) ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-      }
-      pts.forEach((p, idx) => {
-        const sx = (p[0] / rangeMm) * W;
-        const sy = H - (p[1] / rangeMm) * H;
-        ctx.fillStyle = idx === 0 ? "#ff5d8f" : "#4f46e5";
-        ctx.beginPath();
-        ctx.arc(sx, sy, 4.5, 0, Math.PI * 2);
-        ctx.fill();
-      });
-    }
-
-    cv.addEventListener("pointerdown", (e) => {
-      const rect = cv.getBoundingClientRect();
-      const ux = (e.clientX - rect.left) / rect.width;
-      const uy = 1 - (e.clientY - rect.top) / rect.height;
-      const mmX = Math.max(0, Math.min(rangeMm, Math.round((ux * rangeMm) / 5) * 5));
-      const mmY = Math.max(0, Math.min(rangeMm, Math.round((uy * rangeMm) / 5) * 5));
-      if (!Array.isArray(cur.points)) cur.points = [];
-      cur.points.push([mmX, mmY]);
-      drawSketch();
-      rebuildLive3DPrimitives();
-    });
-    inspEl.querySelector("#btn-sk-undo").addEventListener("click", () => {
-      if (cur.points && cur.points.length) cur.points.pop();
-      drawSketch();
-      rebuildLive3DPrimitives();
-    });
-    inspEl.querySelector("#btn-sk-clear").addEventListener("click", () => {
-      cur.points = [];
-      drawSketch();
-      rebuildLive3DPrimitives();
-    });
-    drawSketch();
   }
 
   // =========================================================================
@@ -2561,78 +2786,38 @@ export function createCadStudio({
   async function computeCsgPreview() {
     const btn = hostEl && hostEl.querySelector("#btn-cad-preview-csg");
     if (btn) btn.disabled = true;
-    showToast(L("⚙️ Calculando operaciones booleanas 3D...", "⚙️ Computing exact 3D booleans..."), 2400);
+    showToast(L("⚙️ Calculando sólido booleano exacto...", "⚙️ Computing exact CSG solid..."), 2200);
     try {
       const res = await apiJson("/api/cad/preview", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: st.projectName,
-          features: getActiveTimelineFeatures(),
-          quality: st.quality === "fine" ? "normal" : "draft",
-          spool_colors: getSpoolColors(),
-        }),
+        body: JSON.stringify({ name: st.projectName, features: getActiveTimelineFeatures(), quality: st.quality === "fine" ? "normal" : "draft", spool_colors: getSpoolColors() }),
       });
       const resp = await fetch(res.preview_url, { cache: "no-store" });
-      const buf = await resp.arrayBuffer();
-      const geom = parseBinaryStlBuffer(buf);
-
-      if (csgMesh) {
-        scene.remove(csgMesh);
-        csgMesh.geometry.dispose();
-        csgMesh.material.dispose();
-      }
-      csgMesh = new THREE.Mesh(
-        geom,
-        new THREE.MeshStandardMaterial({
-          color: 0x5c7cfa,
-          roughness: 0.34,
-          metalness: 0.08,
-        })
-      );
+      const geom = parseBinaryStlBuffer(await resp.arrayBuffer());
+      if (csgMesh) { scene.remove(csgMesh); csgMesh.geometry.dispose(); csgMesh.material.dispose(); }
+      csgMesh = new THREE.Mesh(geom, new THREE.MeshStandardMaterial({ color: 0x5c7cfa, roughness: 0.34, metalness: 0.08 }));
       scene.add(csgMesh);
-      st.csgStats = res;
-      st.viewMode = "csg";
-      updateModeButtons();
-      rebuildLive3DPrimitives();
-      showToast(L("✅ ¡Sólido CSG calculado con medidas exactas!", "✅ Exact CSG solid computed!"), 2800);
-    } catch (err) {
-      showToast("⚠️ " + err.message, 4500);
-    } finally {
-      if (btn) btn.disabled = false;
-    }
+      st.csgStats = res; st.viewMode = "csg";
+      updateModeButtons(); rebuildLive3DPrimitives();
+      showToast(L("✅ ¡Sólido CSG calculado con medidas exactas!", "✅ Exact CSG solid computed!"), 2600);
+    } catch (err) { showToast("⚠️ " + err.message, 4500); }
+    finally { if (btn) btn.disabled = false; }
   }
 
   async function exportToMiaSlicer() {
-    setBusy(
-      true,
-      L("📐 Construyendo pieza CAD 3D...", "📐 Building exact 3D CAD solid..."),
-      L("Aplicando cortes booleanos, barrenos y medidas exactas en mm...", "Computing boolean cuts, metric holes & exact mm solid...")
-    );
+    setBusy(true, L("📐 Construyendo pieza CAD 3D...", "📐 Building exact 3D CAD solid..."), L("Aplicando booleanos, cortes y medidas exactas en mm...", "Computing exact mm solid..."));
     try {
       const summary = await apiJson("/api/cad/build", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: st.projectName,
-          features: getActiveTimelineFeatures(),
-          quality: st.quality,
-          printer_id: getPrinterId(),
-          spool_colors: getSpoolColors(),
-          lang: getLang(),
-        }),
+        body: JSON.stringify({ name: st.projectName, features: getActiveTimelineFeatures(), quality: st.quality, printer_id: getPrinterId(), spool_colors: getSpoolColors(), lang: getLang() }),
       });
       disposeViewport();
       await onSendToMiaSlicer(summary);
-      showToast(
-        L(`📐 ¡Pieza CAD "${st.projectName}" lista para imprimir!`, `📐 CAD part "${st.projectName}" ready to print!`),
-        4000
-      );
-    } catch (err) {
-      showToast("⚠️ " + err.message, 5000);
-    } finally {
-      setBusy(false);
-    }
+      showToast(L(`📐 ¡Pieza CAD "${st.projectName}" lista para imprimir!`, `📐 CAD part "${st.projectName}" ready to print!`), 4000);
+    } catch (err) { showToast("⚠️ " + err.message, 5000); }
+    finally { setBusy(false); }
   }
 
   return {

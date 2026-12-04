@@ -22,12 +22,25 @@ export function createEmptySketchGraph() {
     circles: [],
     arcs: [],
     slots: [],
+    splines: [],
     constraints: [],
   };
 }
 
+export function ensureGraphArrays(g) {
+  const out = g || createEmptySketchGraph();
+  if (!Array.isArray(out.points)) out.points = [];
+  if (!Array.isArray(out.lines)) out.lines = [];
+  if (!Array.isArray(out.circles)) out.circles = [];
+  if (!Array.isArray(out.arcs)) out.arcs = [];
+  if (!Array.isArray(out.slots)) out.slots = [];
+  if (!Array.isArray(out.splines)) out.splines = [];
+  if (!Array.isArray(out.constraints)) out.constraints = [];
+  return out;
+}
+
 export function cloneGraph(g) {
-  return JSON.parse(JSON.stringify(g || createEmptySketchGraph()));
+  return ensureGraphArrays(JSON.parse(JSON.stringify(g || createEmptySketchGraph())));
 }
 
 export function getPt(graph, id) {
@@ -95,6 +108,72 @@ export function addSlot(graph, p1Id, p2Id, r, construction = false, role = "auto
   };
   graph.slots.push(s);
   return s;
+}
+
+/**
+ * Curva Spline por Puntos de Ajuste (Fit Point Spline — estilo Fusion 360)
+ */
+export function addSpline(graph, ptIds, closed = false, construction = false) {
+  ensureGraphArrays(graph);
+  if (!Array.isArray(ptIds) || ptIds.length < 2) return null;
+  const sp = {
+    id: gid("sp"),
+    pts: ptIds.slice(),
+    closed: !!closed,
+    construction: !!construction,
+  };
+  graph.splines.push(sp);
+  return sp;
+}
+
+export function deleteSpline(graph, splineId) {
+  ensureGraphArrays(graph);
+  graph.splines = graph.splines.filter((s) => s.id !== splineId);
+  pruneOrphanPoints(graph);
+}
+
+/**
+ * Evalúa una Fit Point Spline con interpolación Catmull-Rom centrípeta (pasa exactamente por cada punto)
+ */
+export function sampleSplinePoints(graph, spline, segsPerSpan = 10) {
+  const raw = (spline.pts || []).map((id) => getPt(graph, id)).filter(Boolean);
+  const n = raw.length;
+  if (n < 2) return [];
+  if (n === 2) return [[raw[0].x, raw[0].y], [raw[1].x, raw[1].y]];
+
+  const closed = !!spline.closed && n >= 3;
+  const out = [];
+  const evalCR = (p0, p1, p2, p3, t) => {
+    const t2 = t * t;
+    const t3 = t2 * t;
+    const x =
+      0.5 *
+      ((2 * p1.x) +
+        (-p0.x + p2.x) * t +
+        (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
+        (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3);
+    const y =
+      0.5 *
+      ((2 * p1.y) +
+        (-p0.y + p2.y) * t +
+        (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 +
+        (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3);
+    return [x, y];
+  };
+
+  const spans = closed ? n : n - 1;
+  for (let i = 0; i < spans; i++) {
+    const p0 = closed ? raw[(i - 1 + n) % n] : raw[Math.max(0, i - 1)];
+    const p1 = raw[i];
+    const p2 = closed ? raw[(i + 1) % n] : raw[i + 1];
+    const p3 = closed ? raw[(i + 2) % n] : raw[Math.min(n - 1, i + 2)];
+    for (let s = 0; s < segsPerSpan; s++) {
+      out.push(evalCR(p0, p1, p2, p3, s / segsPerSpan));
+    }
+  }
+  if (closed) out.push([raw[0].x, raw[0].y]);
+  else out.push([raw[n - 1].x, raw[n - 1].y]);
+  return out;
 }
 
 export function addConstraint(graph, spec) {
@@ -226,7 +305,7 @@ export function solveSketchGraph(graph, pinnedIds = [], iterations = 55) {
     }
   }
   for (const p of graph.points) {
-    if (p.fixed && !fixConstraints.has(p.id)) p.fixed = false;
+    if (p.fixed && !p.projected && !fixConstraints.has(p.id)) p.fixed = false;
   }
 
   // Longitudes/diámetros bloqueados por cotas explícitas (para Equal)
@@ -237,7 +316,7 @@ export function solveSketchGraph(graph, pinnedIds = [], iterations = 55) {
     if (k.type === "diameter") lockedDiam.set(k.circle, Math.max(0.5, Number(k.value) || 10));
   }
 
-  const invW = (p) => (!p || p.fixed || pinned.has(p.id) ? 0 : 1);
+  const invW = (p) => (!p || p.fixed || p.projected || pinned.has(p.id) ? 0 : 1);
 
   const projectDist = (pa, pb, targetLen) => {
     const wa = invW(pa), wb = invW(pb), ws = wa + wb;
@@ -721,11 +800,13 @@ export function deleteSlot(graph, slotId) {
 }
 
 export function pruneOrphanPoints(graph) {
+  ensureGraphArrays(graph);
   const used = new Set();
   for (const l of graph.lines) { used.add(l.p1); used.add(l.p2); }
   for (const c of graph.circles) { used.add(c.center); }
   for (const a of graph.arcs) { used.add(a.center); used.add(a.p1); used.add(a.p2); }
   for (const s of graph.slots) { used.add(s.p1); used.add(s.p2); }
+  for (const sp of graph.splines) { for (const pid of sp.pts || []) used.add(pid); }
   graph.points = graph.points.filter((p) => used.has(p.id));
   graph.constraints = graph.constraints.filter((k) => {
     if (k.a && (k.type === "coincident") && (!used.has(k.a) || !used.has(k.b))) return false;
@@ -817,6 +898,13 @@ export function extractClosedProfiles(graph) {
   for (const arc of graph.arcs || []) {
     if (arc.construction) continue;
     const pts = sampleArcPoints(graph, arc, 10);
+    for (let i = 0; i < pts.length - 1; i++) {
+      rawSegs.push([pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]]);
+    }
+  }
+  for (const sp of graph.splines || []) {
+    if (sp.construction) continue;
+    const pts = sampleSplinePoints(graph, sp, 8);
     for (let i = 0; i < pts.length - 1; i++) {
       rawSegs.push([pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]]);
     }
@@ -1184,19 +1272,43 @@ export function offsetGeometry(graph, sel, deltaMm = 3) {
 }
 
 /**
- * Simetría (Mirror) de la entidad seleccionada respecto al eje V (U=0) o eje U (V=0).
+ * Simetría (Mirror) estilo Fusion 360: refleja cualquier entidad (línea, círculo, ranura, arco, spline)
+ * respecto a una LÍNEA de espejo elegida (`lineId`) o respecto al eje V ("U") / eje U ("V").
  */
-export function mirrorGeometry(graph, sel, axis = "U") {
+export function mirrorGeometry(graph, sel, mirrorRef = "U") {
+  ensureGraphArrays(graph);
   if (!sel) return false;
-  const mx = (x) => (axis === "U" ? -x : x);
-  const my = (y) => (axis === "V" ? -y : y);
+  let reflectPt;
+  if (mirrorRef === "U") {
+    reflectPt = (x, y) => [-x, y];
+  } else if (mirrorRef === "V") {
+    reflectPt = (x, y) => [x, -y];
+  } else {
+    const ml = getLine(graph, mirrorRef);
+    if (!ml) return false;
+    const a = getPt(graph, ml.p1), b = getPt(graph, ml.p2);
+    if (!a || !b) return false;
+    const vx = b.x - a.x, vy = b.y - a.y;
+    const l2 = vx * vx + vy * vy;
+    if (l2 < 1e-6) return false;
+    const ux = vx / Math.sqrt(l2), uy = vy / Math.sqrt(l2);
+    reflectPt = (x, y) => {
+      const dx = x - a.x, dy = y - a.y;
+      const dot = dx * ux + dy * uy;
+      const px = a.x + dot * ux, py = a.y + dot * uy;
+      return [2 * px - x, 2 * py - y];
+    };
+  }
+
   if (sel.kind === "line") {
     const l = getLine(graph, sel.id);
-    if (!l) return false;
+    if (!l || l.id === mirrorRef) return false;
     const a = getPt(graph, l.p1), b = getPt(graph, l.p2);
     if (!a || !b) return false;
-    const na = addPoint(graph, mx(a.x), my(a.y));
-    const nb = addPoint(graph, mx(b.x), my(b.y));
+    const [ax, ay] = reflectPt(a.x, a.y);
+    const [bx, by] = reflectPt(b.x, b.y);
+    const na = addPoint(graph, ax, ay);
+    const nb = addPoint(graph, bx, by);
     addLine(graph, na.id, nb.id, l.construction);
     return true;
   }
@@ -1205,7 +1317,8 @@ export function mirrorGeometry(graph, sel, axis = "U") {
     if (!cir) return false;
     const c = getPt(graph, cir.center);
     if (!c) return false;
-    const nc = addPoint(graph, mx(c.x), my(c.y));
+    const [cx, cy] = reflectPt(c.x, c.y);
+    const nc = addPoint(graph, cx, cy);
     const nCir = addCircle(graph, nc.id, cir.r, cir.construction, cir.role);
     addConstraint(graph, { type: "equal", kind: "circle", a: cir.id, b: nCir.id });
     return true;
@@ -1215,10 +1328,49 @@ export function mirrorGeometry(graph, sel, axis = "U") {
     if (!s) return false;
     const a = getPt(graph, s.p1), b = getPt(graph, s.p2);
     if (!a || !b) return false;
-    const na = addPoint(graph, mx(a.x), my(a.y));
-    const nb = addPoint(graph, mx(b.x), my(b.y));
+    const [ax, ay] = reflectPt(a.x, a.y);
+    const [bx, by] = reflectPt(b.x, b.y);
+    const na = addPoint(graph, ax, ay);
+    const nb = addPoint(graph, bx, by);
     addSlot(graph, na.id, nb.id, s.r, s.construction, s.role);
     return true;
+  }
+  if (sel.kind === "spline") {
+    const sp = graph.splines.find((x) => x.id === sel.id);
+    if (!sp) return false;
+    const newIds = [];
+    for (const pid of sp.pts || []) {
+      const p = getPt(graph, pid);
+      if (!p) continue;
+      const [rx, ry] = reflectPt(p.x, p.y);
+      newIds.push(addPoint(graph, rx, ry).id);
+    }
+    if (newIds.length >= 2) {
+      addSpline(graph, newIds, sp.closed, sp.construction);
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Empalme (Fillet) entre 2 líneas que comparten vértice o se cruzan.
+ */
+export function filletTwoLines(graph, l1Id, l2Id, radiusMm = 5) {
+  const l1 = getLine(graph, l1Id), l2 = getLine(graph, l2Id);
+  if (!l1 || !l2 || l1.id === l2.id) return false;
+  // Buscar vértice compartido directo
+  const shared = [l1.p1, l1.p2].find((id) => id === l2.p1 || id === l2.p2);
+  if (shared) return filletVertex(graph, shared, radiusMm);
+  // Buscar vértices coincidentes
+  for (const aId of [l1.p1, l1.p2]) {
+    const pa = getPt(graph, aId);
+    for (const bId of [l2.p1, l2.p2]) {
+      const pb = getPt(graph, bId);
+      if (pa && pb && Math.hypot(pa.x - pb.x, pa.y - pb.y) < 0.35) {
+        return filletVertex(graph, aId, radiusMm);
+      }
+    }
   }
   return false;
 }
