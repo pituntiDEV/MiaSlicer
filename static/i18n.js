@@ -420,6 +420,8 @@ export const I18N = {
     mobTabPick: "🪄 1. Pick",
     mobTab3d: "🦄 3D View",
     mobTabPrint: "🚀 2. Print",
+    proBtn: "Advanced",
+    proBtnTitle: "Advanced Pro Lab (3D Engineering, Slicer Pro, Spools & Live Cam)",
   },
 
   es: {
@@ -839,6 +841,8 @@ export const I18N = {
     mobTabPick: "🪄 1. Elegir",
     mobTab3d: "🦄 Ver 3D",
     mobTabPrint: "🚀 2. Imprimir",
+    proBtn: "Avanzado",
+    proBtnTitle: "Sección Avanzada (Ingeniería 3D, Slicer Pro, Carretes y Cámara)",
   },
 };
 

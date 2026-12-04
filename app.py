@@ -27,8 +27,25 @@ from typing import Any
 import httpx
 import uvicorn
 
+from core.advanced_makers import create_advanced_model
+from core.advanced_slicer import (
+    analyze_model_orientation,
+    apply_orientation_to_model,
+    build_smart_plate,
+    split_model_with_pegs,
+)
 from core.creative_makers import CREATIONS_DIR, create_studio_model
 from core.keychain_maker import KEYCHAINS_DIR, create_keychain_model
+from core.workshop_pro import (
+    delete_spool,
+    estimate_cost_and_warnings,
+    fetch_camera_snapshot,
+    load_workshop_pro,
+    record_print_filament_usage,
+    send_telegram_alert,
+    update_pro_settings,
+    upsert_spool,
+)
 from core.mesh_loader import (
     PRINTER_BEDS,
     LoadedModel,
@@ -75,7 +92,7 @@ STATIC_DIR = ROOT_DIR / "static"
 CONFIG_PATH = ROOT_DIR / "config.json"
 UPLOADS_DIR = WORKSPACE_DIR / "uploads"
 PREVIEW_STL_PATH = WORKSPACE_DIR / "preview.stl"
-APP_VERSION = "2.2"
+APP_VERSION = "2.3"
 
 
 def _compute_backend_fingerprint() -> str:
@@ -954,9 +971,20 @@ async def asgi_app(scope: dict[str, Any], receive, send) -> None:
                     material_preset=mat_preset,
                     bed_temp_override=bed_ovr,
                     nozzle_temp_override=noz_ovr,
+                    pause_heights_mm=payload.get("pause_heights_mm"),
+                    pause_mode=str(payload.get("pause_mode", "color_change")),
                 )
                 STATE.last_slice = res
                 res["usb_drives"] = list_usb_drives(lang=lang)
+                try:
+                    res["cost_estimate"] = estimate_cost_and_warnings(
+                        res["printer_id"],
+                        float(res.get("filament_g") or 0.0),
+                        res.get("filament_per_spool_g"),
+                        lang=lang,
+                    )
+                except Exception:
+                    pass
                 try:
                     is_kc = bool(model.is_keychain) or str(model.source_path).startswith(
                         str(KEYCHAINS_DIR)
@@ -1006,6 +1034,19 @@ async def asgi_app(scope: dict[str, Any], receive, send) -> None:
                 lang,
             )
             await asyncio.to_thread(mark_toy_printed, str(gcode_path))
+            if start_print and STATE.last_slice:
+                try:
+                    ls = STATE.last_slice
+                    if str(ls.get("gcode_path", "")) == str(gcode_path):
+                        await asyncio.to_thread(
+                            record_print_filament_usage,
+                            printer_id,
+                            str(ls.get("gcode_filename") or gcode_path.name),
+                            float(ls.get("filament_g") or 0.0),
+                            ls.get("filament_per_spool_g"),
+                        )
+                except Exception:
+                    pass
             await _send_json(send, 200, res)
             return
 
@@ -1049,6 +1090,230 @@ async def asgi_app(scope: dict[str, Any], receive, send) -> None:
             cmd = [str(orca_exe)] + ([model_path] if model_path and pathlib.Path(model_path).exists() else [])
             subprocess.Popen(cmd)
             await _send_json(send, 200, {"ok": True})
+            return
+
+        # ---- API Sección Avanzada (Pro Lab: Ingeniería 3D, Slicer Pro, Carretes, Cámara y Alertas) ----
+        if method == "POST" and path == "/api/pro/create":
+            raw = await _read_body(receive)
+            payload = json.loads(raw.decode("utf-8") or "{}")
+            cfg = load_config()
+            lang = _resolve_lang(payload.get("lang"), query_params, cfg)
+            printer_id = str(payload.get("printer_id") or cfg.get("default_printer", "polaroid"))
+
+            def _do_pro_create() -> dict[str, Any]:
+                with STATE.lock:
+                    model = create_advanced_model(payload)
+                    STATE.model = model
+                    return _serialize_model_summary(
+                        model, "piece_1", printer_id, 100.0, 0, 0, copies=1, lang=lang
+                    )
+
+            result = await asyncio.to_thread(_do_pro_create)
+            await _send_json(send, 200, result)
+            return
+
+        if method == "POST" and path == "/api/pro/analyze-orientation":
+            raw = await _read_body(receive)
+            payload = json.loads(raw.decode("utf-8") or "{}")
+            cfg = load_config()
+            lang = _resolve_lang(payload.get("lang"), query_params, cfg)
+            piece_id = str(payload.get("piece_id", "piece_1"))
+            angle = float(payload.get("overhang_angle_deg", 48.0))
+
+            def _do_analyze() -> dict[str, Any]:
+                with STATE.lock:
+                    if STATE.model is None:
+                        raise ValueError(
+                            "Primero carga un modelo 3D para analizar."
+                            if lang == "es"
+                            else "Load a 3D model first to analyze."
+                        )
+                    model = STATE.model
+                return analyze_model_orientation(model, piece_id=piece_id, overhang_angle_deg=angle)
+
+            result = await asyncio.to_thread(_do_analyze)
+            await _send_json(send, 200, result)
+            return
+
+        if method == "POST" and path == "/api/pro/apply-orientation":
+            raw = await _read_body(receive)
+            payload = json.loads(raw.decode("utf-8") or "{}")
+            cfg = load_config()
+            lang = _resolve_lang(payload.get("lang"), query_params, cfg)
+            orientation_id = str(payload.get("orientation_id", "current"))
+            piece_id = str(payload.get("piece_id", "piece_1"))
+            printer_id = str(payload.get("printer_id") or cfg.get("default_printer", "polaroid"))
+
+            def _do_apply_orient() -> dict[str, Any]:
+                with STATE.lock:
+                    if STATE.model is None:
+                        raise ValueError("Load a 3D model first.")
+                    model = apply_orientation_to_model(STATE.model, orientation_id, piece_id=piece_id)
+                    STATE.model = model
+                    return _serialize_model_summary(
+                        model, "piece_1", printer_id, 100.0, 0, 0, copies=1, lang=lang
+                    )
+
+            result = await asyncio.to_thread(_do_apply_orient)
+            await _send_json(send, 200, result)
+            return
+
+        if method == "POST" and path == "/api/pro/split-model":
+            raw = await _read_body(receive)
+            payload = json.loads(raw.decode("utf-8") or "{}")
+            cfg = load_config()
+            lang = _resolve_lang(payload.get("lang"), query_params, cfg)
+            printer_id = str(payload.get("printer_id") or cfg.get("default_printer", "polaroid"))
+
+            def _do_split() -> dict[str, Any]:
+                with STATE.lock:
+                    if STATE.model is None:
+                        raise ValueError(
+                            "Primero carga un modelo 3D para cortarlo."
+                            if lang == "es"
+                            else "Load a 3D model first before splitting."
+                        )
+                    info = split_model_with_pegs(
+                        STATE.model,
+                        axis=str(payload.get("axis", "z")),
+                        ratio=float(payload.get("ratio", 0.5)),
+                        add_pegs=bool(payload.get("add_pegs", True)),
+                        peg_diam_mm=float(payload.get("peg_diam_mm", 5.0)),
+                        clearance_mm=float(payload.get("clearance_mm", 0.35)),
+                        output_mode=str(payload.get("output_mode", "both_side_by_side")),
+                        piece_id=str(payload.get("piece_id", "piece_1")),
+                    )
+                    model = info["model"]
+                    STATE.model = model
+                    summary = _serialize_model_summary(
+                        model, "piece_1", printer_id, 100.0, 0, 0, copies=1, lang=lang
+                    )
+                    summary["pegs_added"] = info["pegs_added"]
+                    return summary
+
+            result = await asyncio.to_thread(_do_split)
+            await _send_json(send, 200, result)
+            return
+
+        if method == "POST" and path == "/api/pro/smart-plate":
+            raw = await _read_body(receive)
+            payload = json.loads(raw.decode("utf-8") or "{}")
+            cfg = load_config()
+            lang = _resolve_lang(payload.get("lang"), query_params, cfg)
+            printer_id = str(payload.get("printer_id") or cfg.get("default_printer", "snapmaker_u1"))
+            items = payload.get("items") or []
+            gap_mm = float(payload.get("gap_mm", 6.0))
+
+            def _do_plate() -> dict[str, Any]:
+                with STATE.lock:
+                    info = build_smart_plate(items, printer_id=printer_id, gap_mm=gap_mm)
+                    model = info["model"]
+                    STATE.model = model
+                    summary = _serialize_model_summary(
+                        model, "piece_1", printer_id, 100.0, 0, 0, copies=1, lang=lang
+                    )
+                    summary["placed_count"] = info["placed_count"]
+                    summary["skipped"] = info["skipped"]
+                    summary["placements"] = info["placements"]
+                    return summary
+
+            result = await asyncio.to_thread(_do_plate)
+            await _send_json(send, 200, result)
+            return
+
+        if method == "GET" and path == "/api/pro/workshop":
+            cfg = load_config()
+            lang = _resolve_lang(None, query_params, cfg)
+            ws_data = await asyncio.to_thread(load_workshop_pro)
+            last_cost = None
+            if STATE.last_slice:
+                try:
+                    last_cost = estimate_cost_and_warnings(
+                        STATE.last_slice["printer_id"],
+                        float(STATE.last_slice.get("filament_g") or 0.0),
+                        STATE.last_slice.get("filament_per_spool_g"),
+                        lang=lang,
+                    )
+                except Exception:
+                    pass
+            await _send_json(
+                send,
+                200,
+                {
+                    **ws_data,
+                    "last_slice_cost": last_cost,
+                    "last_slice_name": (STATE.last_slice or {}).get("gcode_filename", ""),
+                },
+            )
+            return
+
+        if method == "POST" and path == "/api/pro/spools":
+            raw = await _read_body(receive)
+            payload = json.loads(raw.decode("utf-8") or "{}")
+            st_data = await asyncio.to_thread(upsert_spool, payload)
+            await _send_json(send, 200, st_data)
+            return
+
+        if method == "POST" and path == "/api/pro/spools/delete":
+            raw = await _read_body(receive)
+            payload = json.loads(raw.decode("utf-8") or "{}")
+            st_data = await asyncio.to_thread(delete_spool, str(payload.get("id", "")))
+            await _send_json(send, 200, st_data)
+            return
+
+        if method == "POST" and path == "/api/pro/settings":
+            raw = await _read_body(receive)
+            payload = json.loads(raw.decode("utf-8") or "{}")
+            st_data = await asyncio.to_thread(update_pro_settings, payload)
+            await _send_json(send, 200, st_data)
+            return
+
+        if method == "GET" and path == "/api/pro/camera/snapshot":
+            cfg = load_config()
+            pid = query_params.get("printer_id", "polaroid")
+            img_bytes, ctype, info = await asyncio.to_thread(fetch_camera_snapshot, pid, cfg)
+            if img_bytes:
+                await _send_bytes(send, 200, img_bytes, ctype or "image/jpeg")
+            else:
+                await _send_json(send, 404, {"error": info})
+            return
+
+        if method == "POST" and path == "/api/pro/alerts/test":
+            raw = await _read_body(receive)
+            payload = json.loads(raw.decode("utf-8") or "{}")
+            cfg = load_config()
+            lang = _resolve_lang(payload.get("lang"), query_params, cfg)
+            pid = str(payload.get("printer_id", "snapmaker_u1"))
+            photo, _, _ = await asyncio.to_thread(fetch_camera_snapshot, pid, cfg)
+            msg = (
+                "🧪 ¡Hola desde MiaSlicer Pro! Tus alertas de Telegram están funcionando perfectamente 🚀"
+                if lang == "es"
+                else "🧪 Hello from MiaSlicer Pro! Your Telegram printer alerts are working 🚀"
+            )
+            res = await asyncio.to_thread(
+                send_telegram_alert,
+                msg,
+                photo,
+                payload.get("telegram_bot_token"),
+                payload.get("telegram_chat_id"),
+            )
+            await _send_json(send, 200 if res.get("ok") else 400, res)
+            return
+
+        if method == "POST" and path == "/api/pro/alerts/notify":
+            raw = await _read_body(receive)
+            payload = json.loads(raw.decode("utf-8") or "{}")
+            cfg = load_config()
+            ws = await asyncio.to_thread(load_workshop_pro)
+            al = ws.get("alerts") or {}
+            if not al.get("telegram_enabled"):
+                await _send_json(send, 200, {"ok": False, "skipped": True})
+                return
+            pid = str(payload.get("printer_id", "snapmaker_u1"))
+            message = str(payload.get("message") or "🎉 Print finished in MiaSlicer!")
+            photo, _, _ = await asyncio.to_thread(fetch_camera_snapshot, pid, cfg)
+            res = await asyncio.to_thread(send_telegram_alert, message, photo)
+            await _send_json(send, 200, res)
             return
 
         await _send_json(send, 404, {"error": f"Ruta no encontrada: {path}"})

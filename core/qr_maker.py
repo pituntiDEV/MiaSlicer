@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import socket
 
-# Capacidad en bytes para modo Byte con nivel ECC-L (Versiones 1..4)
+# Capacidad en bytes para modo Byte con nivel ECC-L (Versiones 1..5, 1 bloque RS, hasta 106 bytes)
 # (version, size, data_codewords, ec_codewords, alignment_centers)
 _QR_VERSIONS = [
     (1, 21, 19, 7, []),
     (2, 25, 34, 10, [6, 18]),
     (3, 29, 55, 15, [6, 22]),
     (4, 33, 80, 20, [6, 26]),
+    (5, 37, 108, 26, [6, 30]),
 ]
 
 # Tablas GF(256) con polinomio primitivo 0x11D
@@ -80,7 +81,7 @@ def _make_qr_matrix(text: str) -> list[list[bool]]:
             chosen = (ver, sz, data_cw, ec_cw, aligns)
             break
     if chosen is None:
-        raise ValueError("Texto demasiado largo para código QR (máx. 78 bytes).")
+        raise ValueError("Texto demasiado largo para código QR (máx. 106 bytes).")
 
     _, size, data_cw, ec_cw, aligns = chosen
 
@@ -259,6 +260,9 @@ def _make_qr_matrix(text: str) -> list[list[bool]]:
             best_grid = cand
 
     return best_grid or mat
+
+
+make_qr_matrix = _make_qr_matrix
 
 
 def generate_qr_svg(text: str, quiet_zone: int = 3) -> str:

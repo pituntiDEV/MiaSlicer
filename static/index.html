@@ -10,7 +10,7 @@
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=8" />
   <link rel="icon" type="image/png" sizes="512x512" href="/static/icon.png?v=8" />
   <link rel="manifest" href="/static/manifest.json?v=8" />
-  <link rel="stylesheet" href="/static/styles.css?v=11" />
+  <link rel="stylesheet" href="/static/styles.css?v=12" />
 </head>
 <body>
   <!-- Global Drag & Drop Overlay -->
@@ -64,6 +64,10 @@
         <button id="lang-en" class="lang-btn active" data-lang="en" title="English">EN</button>
         <button id="lang-es" class="lang-btn" data-lang="es" title="Español">ES</button>
       </div>
+
+      <button id="btn-pro-lab" class="btn-pro-lab" data-i18n-title="proBtnTitle" title="Advanced Pro Lab (3D Engineering, Slicer Pro, Spools & Live Cam)">
+        🔬 <span data-i18n="proBtn">Advanced</span>
+      </button>
 
       <button id="btn-parent-settings" class="btn-icon-soft" data-i18n-title="dadBtnTitle" title="Dad's Settings">
         ⚙️ <span data-i18n="dadBtn">Dad</span>
@@ -694,12 +698,28 @@
     </div>
   </div>
 
+  <!-- ADVANCED PRO LAB MODAL (Isolated from Mia's kid-friendly main screen) -->
+  <div id="pro-modal" class="modal-backdrop hidden">
+    <div class="modal-card pro-modal-card">
+      <div class="pro-modal-head">
+        <h2 id="pro-modal-title">🔬 MiaSlicer Advanced (Pro Lab)</h2>
+        <button id="btn-close-pro" type="button" class="btn-close-x">✕</button>
+      </div>
+      <div class="pro-main-tabs" role="tablist">
+        <button type="button" class="pro-main-tab active" data-pro-section="engineering">🛠️ 3D Engineering</button>
+        <button type="button" class="pro-main-tab" data-pro-section="slicer">🧠 Slicer Pro</button>
+        <button type="button" class="pro-main-tab" data-pro-section="workshop">📊 Workshop &amp; Cam</button>
+      </div>
+      <div id="pro-modal-body" class="pro-modal-body"></div>
+    </div>
+  </div>
+
   <!-- Confetti Overlay -->
   <canvas id="confetti-canvas" class="confetti-canvas hidden"></canvas>
 
   <!-- Floating Toast -->
   <div id="toast" class="toast hidden"></div>
 
-  <script type="module" src="/static/app.js?v=11"></script>
+  <script type="module" src="/static/app.js?v=12"></script>
 </body>
 </html>

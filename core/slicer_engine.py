@@ -583,6 +583,8 @@ def slice_loaded_model(
     material_preset: str = "pla",
     bed_temp_override: int | None = None,
     nozzle_temp_override: int | None = None,
+    pause_heights_mm: list[float] | None = None,
+    pause_mode: str = "color_change",
 ) -> dict[str, Any]:
     """
     Transforma, exporta a STL o 3MF pintado (para Snapmaker U1 multicolor),
@@ -745,6 +747,17 @@ def slice_loaded_model(
                 else f"OrcaSlicer couldn't prepare this toy (code {res.returncode}). {detail}"
             )
 
+    injected_pauses: list[dict[str, Any]] = []
+    if pause_heights_mm:
+        from core.advanced_slicer import inject_layer_pauses_into_gcode
+
+        injected_pauses = inject_layer_pauses_into_gcode(
+            plate_gcode,
+            pause_heights_mm=pause_heights_mm,
+            printer_id=printer_id,
+            pause_mode=pause_mode,
+        )
+
     thumb_png = _decode_thumbnail_source(canvas_thumb_b64, model.thumbnail_png, piece_label)
     _inject_thumbnails_into_gcode(plate_gcode, thumb_png)
 
@@ -753,7 +766,8 @@ def slice_loaded_model(
     base_clean = _sanitize_filename(piece_label or model.display_name)
     copies_suffix = f"_x{copies_n}" if copies_n > 1 else ""
     color_suffix = "_MC" if is_multicolor_slice else ""
-    out_filename = f"{base_clean}{copies_suffix}{color_suffix}_{printer_tag}.gcode"
+    pause_suffix = "_PAUSE" if injected_pauses else ""
+    out_filename = f"{base_clean}{copies_suffix}{color_suffix}{pause_suffix}_{printer_tag}.gcode"
     final_path = READY_DIR / out_filename
     if final_path.exists():
         out_filename = f"{base_clean}{copies_suffix}{color_suffix}_{printer_tag}_{time.strftime('%H%M%S')}.gcode"
@@ -776,6 +790,7 @@ def slice_loaded_model(
         "strength": strength,
         "is_multicolor_slice": is_multicolor_slice,
         "used_spools": used_spools_list,
+        "injected_pauses": injected_pauses,
         "thumbnail_data_uri": thumb_preview_b64,
         **meta,
     }

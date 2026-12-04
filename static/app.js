@@ -8,6 +8,7 @@ import {
   formatFolderLabel,
 } from "./i18n.js";
 import { createStudioController } from "./studio.js";
+import { createProLabController } from "./pro.js";
 
 // =========================================================================
 // Estado Global de MiaSlicer (Bilingüe EN/ES + Multicolor U1 + Monitor Vivo)
@@ -168,6 +169,7 @@ const els = {
   btnToyBox: $("btn-toy-box"),
   toyboxCountBadge: $("toybox-count-badge"),
   btnTabletQr: $("btn-tablet-qr"),
+  btnProLab: $("btn-pro-lab"),
   btnSoundToggle: $("btn-sound-toggle"),
   qrModal: $("qr-modal"),
   btnCloseQr: $("btn-close-qr"),
@@ -354,6 +356,9 @@ async function setLanguage(lang, persist = true) {
   renderSavedFilesList();
   if (studioCtrl) {
     studioCtrl.refreshLanguage();
+  }
+  if (proCtrl) {
+    proCtrl.refreshLanguage();
   }
   if (!els.toyboxModal.classList.contains("hidden")) {
     refreshToyBox(true);
@@ -1438,12 +1443,21 @@ async function refreshPrintersStatus() {
           playChime("fanfare");
           launchConfetti(110);
           const pName = pid === "snapmaker_u1" ? "Snapmaker U1" : "Polaroid";
-          showToast(
+          const doneMsg =
             state.lang === "es"
               ? `🎉 ¡Tu ${pName} terminó de imprimir!`
-              : `🎉 Your ${pName} finished printing!`,
-            6000
-          );
+              : `🎉 Your ${pName} finished printing!`;
+          showToast(doneMsg, 6000);
+          try {
+            if ("Notification" in window && Notification.permission === "granted") {
+              new Notification("MiaSlicer", { body: doneMsg });
+            }
+          } catch {}
+          apiJson("/api/pro/alerts/notify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ printer_id: pid, message: doneMsg }),
+          }).catch(() => {});
         }
       }
       _wasPrintingByPrinter[pid] = isNowActive;
@@ -1878,6 +1892,7 @@ function renderToyBoxModal() {
 }
 
 let studioCtrl = null;
+let proCtrl = null;
 
 // =========================================================================
 // Sonidos Amigables (Web Audio API) & Confeti Animado
@@ -2245,6 +2260,13 @@ async function runSlice() {
       body.slot_to_spool = state.slotToSpool;
       body.painted_slots_rle = encodeTriSlotsRLE();
     }
+    if (proCtrl) {
+      const pCfg = proCtrl.getActivePauseConfig();
+      if (pCfg && pCfg.pause_heights_mm && pCfg.pause_heights_mm.length) {
+        body.pause_heights_mm = pCfg.pause_heights_mm;
+        body.pause_mode = pCfg.pause_mode;
+      }
+    }
 
     const res = await apiJson("/api/slice", {
       method: "POST",
@@ -2610,6 +2632,40 @@ function bindEvents() {
   document.querySelectorAll("[data-open-studio]").forEach((btn) => {
     btn.addEventListener("click", () => studioCtrl.open(btn.dataset.openStudio));
   });
+
+  // Sección Avanzada (Pro Lab — separada de la pantalla infantil de Mia)
+  proCtrl = createProLabController({
+    apiJson,
+    getLang: () => state.lang,
+    getPrinterId: () => state.printerId,
+    getSpoolColors: () => state.u1Spools,
+    getRecentFiles: () => state.recentFiles,
+    getLoadedModel: () => state.loadedModel,
+    setBusy,
+    showToast,
+    onModelLoaded: async (summary, switchPrinterId = null) => {
+      if (switchPrinterId && switchPrinterId !== state.printerId) {
+        state.printerId = switchPrinterId;
+        syncPrinterButtons();
+        buildBedVisual(state.printerId);
+      }
+      applyModelSummary(summary, true);
+      await loadPreviewStl(summary.preview_url, false);
+      playChime("magic");
+      launchConfetti(52);
+      scrollToMobilePanel("panel-stage");
+    },
+    onSliceWithPauses: () => runSlice(),
+    onPauseConfigChanged: (cfg) => {
+      if (els.btnProLab) {
+        const hasP = Boolean(cfg && cfg.pause_heights_mm && cfg.pause_heights_mm.length);
+        els.btnProLab.classList.toggle("has-pause", hasP);
+      }
+    },
+  });
+  if (els.btnProLab) {
+    els.btnProLab.addEventListener("click", () => proCtrl.open());
+  }
 
   // Botón de Sonidos (🔊/🔇)
   updateSoundButton();
