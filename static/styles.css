@@ -6241,3 +6241,319 @@ body.cad-fs-active .toast {
     justify-content: space-between;
   }
 }
+
+/* =========================================================================
+   DIÁLOGO FLOTANTE DE OPERACIÓN EN VIVO ESTILO FUSION 360 (v2.9)
+   ========================================================================= */
+.f360-op-dialog {
+  position: absolute;
+  top: 46px;
+  right: 10px;
+  z-index: 15;
+  width: 258px;
+  max-width: calc(100% - 20px);
+  max-height: calc(100% - 56px);
+  display: flex;
+  flex-direction: column;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(8px);
+  border: 2px solid #2563eb;
+  border-radius: 13px;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.28);
+  overflow: hidden;
+}
+
+.f360-op-dialog.hidden {
+  display: none !important;
+}
+
+.f360-opd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 10px;
+  background: linear-gradient(135deg, #0f172a, #1e293b);
+  color: #f8fafc;
+}
+
+.f360-opd-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+}
+
+.f360-opd-x {
+  border: none;
+  background: rgba(255, 255, 255, 0.12);
+  color: #e2e8f0;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.f360-opd-x:hover {
+  background: #e11d48;
+  color: #fff;
+}
+
+.f360-opd-sub {
+  padding: 4px 10px;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #475569;
+  background: #f1f5f9;
+  border-bottom: 1px solid #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.f360-opd-body {
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.f360-opd-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.f360-opd-num-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.f360-opd-lbl {
+  font-size: 11px;
+  font-weight: 800;
+  color: #334155;
+}
+
+.f360-opd-num-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.f360-opd-num {
+  width: 78px;
+  border: 1.5px solid #93c5fd;
+  border-radius: 7px;
+  padding: 3px 6px;
+  font-size: 13px;
+  font-weight: 900;
+  color: #0f172a;
+  background: #fff;
+  text-align: right;
+}
+
+.f360-opd-num:focus,
+.f360-opd-sel:focus,
+.f360-opd-inp:focus {
+  outline: none;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.22);
+}
+
+.f360-opd-unit {
+  font-size: 11px;
+  font-weight: 800;
+  color: #64748b;
+  min-width: 18px;
+}
+
+.f360-opd-range {
+  width: 100%;
+  margin: 0;
+  accent-color: #2563eb;
+  cursor: pointer;
+}
+
+.f360-opd-sel,
+.f360-opd-inp {
+  width: 100%;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 7px;
+  padding: 4px 7px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #0f172a;
+  background: #fff;
+}
+
+.f360-opd-pills {
+  display: flex;
+  gap: 4px;
+}
+
+.f360-opd-pill {
+  flex: 1;
+  border: 1.5px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  border-radius: 7px;
+  padding: 4px 5px;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.f360-opd-pill.active {
+  background: #2563eb;
+  border-color: #1d4ed8;
+  color: #fff;
+}
+
+.f360-opd-pill.is-cut.active {
+  background: #e11d48;
+  border-color: #be123c;
+  color: #fff;
+}
+
+.f360-opd-info {
+  font-size: 11px;
+  font-weight: 800;
+  color: #1d4ed8;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 7px;
+  padding: 5px 8px;
+}
+
+.f360-opd-foot {
+  display: flex;
+  gap: 6px;
+  padding: 7px 10px;
+  background: #f8fafc;
+  border-top: 1px solid #e2e8f0;
+}
+
+.f360-opd-btn-cancel {
+  flex: 1;
+  border: 1.5px solid #cbd5e1;
+  background: #fff;
+  color: #475569;
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.f360-opd-btn-cancel:hover {
+  background: #f1f5f9;
+}
+
+.f360-opd-btn-ok {
+  flex: 1.4;
+  border: none;
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  color: #fff;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 900;
+  cursor: pointer;
+  box-shadow: 0 3px 0 #1e40af;
+}
+
+.f360-opd-btn-ok:hover {
+  filter: brightness(1.06);
+}
+
+@media (max-width: 768px) {
+  .f360-op-dialog {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    top: auto;
+    width: auto;
+    max-height: 235px;
+  }
+
+  .f360-opd-num,
+  .f360-opd-sel,
+  .f360-opd-inp {
+    font-size: 16px;
+  }
+}
+
+/* =========================================================================
+   BOCETO 3D INTEGRADO CON SÓLIDO REAL + ÓRBITA 3D LIBRE (v2.10)
+   ========================================================================= */
+.sk-3d-wrap {
+  position: relative;
+  width: 100%;
+  min-height: 360px;
+  overflow: hidden;
+  background: #f4f8fe;
+}
+
+.sk-3d-canvas,
+.sk-2d-overlay {
+  position: absolute !important;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  max-height: none !important;
+  object-fit: fill !important;
+  display: block;
+}
+
+.sk-3d-canvas {
+  z-index: 1;
+  pointer-events: none;
+}
+
+.sk-2d-overlay {
+  z-index: 2;
+  background: transparent !important;
+  touch-action: none;
+}
+
+.sk-cam-bar {
+  z-index: 6;
+}
+
+.sk-3d-wrap .sk-coord-pill {
+  z-index: 6;
+}
+
+.sk-cam-bar button.active {
+  background: #2563eb;
+  color: #fff;
+  border-color: #1d4ed8;
+}
+
+@media (max-width: 1020px) {
+  .cad-fullscreen-root .cad-viewport-col {
+    height: auto;
+    flex: none;
+  }
+
+  .cad-fullscreen-root .cad-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    flex: none;
+  }
+
+  .cad-fullscreen-root .sk-3d-wrap {
+    height: 320px;
+    min-height: 300px;
+    flex: none;
+  }
+}

@@ -9,6 +9,7 @@
  * - Deshacer (Ctrl+Z) y Rehacer (Ctrl+Y / Ctrl+Shift+Z) + atajos oficiales + iconos vectoriales SVG
  */
 
+import * as THREE from "./vendor/three.module.min.js";
 import { cadIcon } from "./cad_icons.js?v=17";
 import {
   addArc,
@@ -83,7 +84,9 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
     // c_hv | c_coincident | c_perp | c_parallel | c_equal | c_midpoint | c_concentric | c_tangent | c_fix
     tool: "select",
     sel: null,
+    multiSel: [],
     pickFirst: null,
+    orbitMode: false,
 
     // Paleta de Boceto Fusion 360
     constructionMode: false,
@@ -124,6 +127,195 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
   let dimHitBoxes = [];
   let constraintHitBoxes = [];
 
+  // Motor Three.js 3D integrado dentro de Boceto (¡Sólido 3D real visible + Órbita 3D libre como Fusion 360!)
+  let sk3d = null;
+  const _ray3 = new THREE.Raycaster();
+  const _v3Tmp = new THREE.Vector3();
+  const _hit3Tmp = new THREE.Vector3();
+
+  function buildSketchPlaneFrame(plane, originCad) {
+    const sx = Number(originCad?.x) || 0;
+    const sy = Number(originCad?.y) || 0;
+    const sz = Number(originCad?.z) || 0;
+    const origin = new THREE.Vector3(sx, sz, -sy);
+    let axisU, axisV, axisN;
+    const pl = String(plane || "XY").toUpperCase();
+    if (pl === "XZ") {
+      axisU = new THREE.Vector3(1, 0, 0);
+      axisV = new THREE.Vector3(0, 1, 0);
+      axisN = new THREE.Vector3(0, 0, 1);
+    } else if (pl === "YZ") {
+      axisU = new THREE.Vector3(0, 0, -1);
+      axisV = new THREE.Vector3(0, 1, 0);
+      axisN = new THREE.Vector3(1, 0, 0);
+    } else {
+      axisU = new THREE.Vector3(1, 0, 0);
+      axisV = new THREE.Vector3(0, 0, -1);
+      axisN = new THREE.Vector3(0, 1, 0);
+    }
+    const plane3D = new THREE.Plane().setFromNormalAndCoplanarPoint(axisN, origin);
+    return { plane: pl, origin, axisU, axisV, axisN, plane3D };
+  }
+
+  function sketchToWorld3(u, v) {
+    if (!sk3d) return new THREE.Vector3(u, 0, -v);
+    return sk3d.frame.origin
+      .clone()
+      .addScaledVector(sk3d.frame.axisU, u)
+      .addScaledVector(sk3d.frame.axisV, v);
+  }
+
+  function world3ToSketchUV(pt3) {
+    if (!sk3d) return { u: pt3.x, v: -pt3.z };
+    const d = _v3Tmp.copy(pt3).sub(sk3d.frame.origin);
+    return { u: d.dot(sk3d.frame.axisU), v: d.dot(sk3d.frame.axisV) };
+  }
+
+  function rebuildSketch3DGrid() {
+    if (!sk3d || !sk3d.gridGroup) return;
+    while (sk3d.gridGroup.children.length) {
+      const ch = sk3d.gridGroup.children[0];
+      sk3d.gridGroup.remove(ch);
+      if (ch.geometry) ch.geometry.dispose();
+      if (ch.material) ch.material.dispose();
+    }
+    const { origin, axisU, axisV, axisN } = sk3d.frame;
+    const basis = new THREE.Matrix4().makeBasis(axisU, axisN, axisV.clone().negate());
+    const q = new THREE.Quaternion().setFromRotationMatrix(basis);
+
+    // Rejilla milimétrica 3D translúcida pegada al plano del boceto
+    const grid = new THREE.GridHelper(160, 32, 0x94b8e6, 0xd8e5f7);
+    grid.position.copy(origin).addScaledVector(axisN, 0.06);
+    grid.quaternion.copy(q);
+    if (Array.isArray(grid.material)) {
+      grid.material.forEach((m) => { m.transparent = true; m.opacity = 0.30; m.depthWrite = false; });
+    } else if (grid.material) {
+      grid.material.transparent = true; grid.material.opacity = 0.30; grid.material.depthWrite = false;
+    }
+    sk3d.gridGroup.add(grid);
+
+    // Marco sutil del plano del boceto
+    const plGeom = new THREE.PlaneGeometry(160, 160);
+    const plMat = new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.045, side: THREE.DoubleSide, depthWrite: false });
+    const plMesh = new THREE.Mesh(plGeom, plMat);
+    plMesh.position.copy(origin).addScaledVector(axisN, 0.04);
+    const plBasis = new THREE.Matrix4().makeBasis(axisU, axisV, axisN);
+    plMesh.quaternion.setFromRotationMatrix(plBasis);
+    sk3d.gridGroup.add(plMesh);
+  }
+
+  function update3DCameraAndRender() {
+    if (!sk3d || !canvas) return;
+    const { camera, renderer, scene, target, theta, phi, radius } = sk3d;
+    const sinP = Math.sin(phi), cosP = Math.cos(phi);
+    camera.position.set(
+      target.x + radius * sinP * Math.sin(theta),
+      target.y + radius * cosP,
+      target.z + radius * sinP * Math.cos(theta)
+    );
+    camera.up.set(0, 1, 0);
+    camera.lookAt(target);
+    camera.updateMatrixWorld(true);
+    camera.updateProjectionMatrix();
+
+    // Calcular zoom efectivo (px/mm en el origen del boceto) para snaps y tolerancias exactas
+    const p0 = mmToScreen(0, 0);
+    const pU = mmToScreen(10, 0);
+    const pV = mmToScreen(0, 10);
+    const pxPerMm = Math.max(0.8, 0.5 * (Math.hypot(pU.x - p0.x, pU.y - p0.y) + Math.hypot(pV.x - p0.x, pV.y - p0.y)) / 10);
+    sk.zoom = pxPerMm;
+
+    if (sk3d.bodiesGroup) sk3d.bodiesGroup.visible = !!sk.show3DBackdrop;
+    renderer.render(scene, camera);
+    drawCanvas();
+  }
+
+  function setSketchCameraPreset(mode = "lookat", distOverride = null) {
+    if (!sk3d) return;
+    const pl = sk3d.frame.plane;
+    sk3d.target.copy(sk3d.frame.origin);
+    if (distOverride !== null) sk3d.radius = distOverride;
+    if (mode === "iso") {
+      sk3d.theta = 0.72; sk3d.phi = 0.94;
+    } else if (mode === "top" || (mode === "lookat" && pl === "XY")) {
+      sk3d.theta = 0.0; sk3d.phi = 0.0025;
+    } else if (mode === "front" || (mode === "lookat" && pl === "XZ")) {
+      sk3d.theta = 0.0; sk3d.phi = Math.PI * 0.5;
+    } else if (mode === "right" || (mode === "lookat" && pl === "YZ")) {
+      sk3d.theta = Math.PI * 0.5; sk3d.phi = Math.PI * 0.5;
+    }
+    update3DCameraAndRender();
+  }
+
+  function disposeSketch3D() {
+    if (!sk3d) return;
+    if (sk3d.resizeObs) { sk3d.resizeObs.disconnect(); sk3d.resizeObs = null; }
+    if (sk3d.renderer) { sk3d.renderer.dispose(); sk3d.renderer = null; }
+    sk3d = null;
+  }
+
+  function initSketch3D(canvas3dEl, wrapEl) {
+    disposeSketch3D();
+    const w = Math.max(300, wrapEl.clientWidth || 760);
+    const h = Math.max(240, wrapEl.clientHeight || 520);
+    canvas.width = w;
+    canvas.height = h;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xf4f8fe);
+    const camera = new THREE.PerspectiveCamera(36, w / h, 0.5, 2500);
+    const renderer = new THREE.WebGLRenderer({ canvas: canvas3dEl, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(w, h, false);
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xcad6ec, 1.05));
+    const dl1 = new THREE.DirectionalLight(0xffffff, 0.92); dl1.position.set(120, 200, 140); scene.add(dl1);
+    const dl2 = new THREE.DirectionalLight(0xeef4ff, 0.45); dl2.position.set(-120, 80, -100); scene.add(dl2);
+
+    const bodiesGroup = new THREE.Group();
+    scene.add(bodiesGroup);
+    const gridGroup = new THREE.Group();
+    scene.add(gridGroup);
+
+    // Montar los SÓLIDOS 3D REALES (con iluminación, color y aristas) desde el espacio de modelado!
+    if (sk.backdrop3D?.meshes3D?.length) {
+      for (const m of sk.backdrop3D.meshes3D) {
+        bodiesGroup.add(m);
+      }
+    }
+
+    const originCad = sk.backdrop3D?.originCad || {
+      x: Number(sk.feature?.x) || 0,
+      y: Number(sk.feature?.y) || 0,
+      z: Number(sk.feature?.z) || 0,
+    };
+    const frame = buildSketchPlaneFrame(sk.plane, originCad);
+
+    sk3d = {
+      scene, camera, renderer, bodiesGroup, gridGroup, frame,
+      target: frame.origin.clone(),
+      theta: 0.0,
+      phi: frame.plane === "XY" ? 0.0025 : Math.PI * 0.5,
+      radius: 135,
+      resizeObs: null,
+    };
+    rebuildSketch3DGrid();
+
+    sk3d.resizeObs = new ResizeObserver(() => {
+      if (!sk3d || !canvas) return;
+      const nw = wrapEl.clientWidth, nh = wrapEl.clientHeight;
+      if (nw > 40 && nh > 40) {
+        canvas.width = nw;
+        canvas.height = nh;
+        sk3d.camera.aspect = nw / nh;
+        sk3d.camera.updateProjectionMatrix();
+        sk3d.renderer.setSize(nw, nh, false);
+        update3DCameraAndRender();
+      }
+    });
+    sk3d.resizeObs.observe(wrapEl);
+  }
+
   function pushUndo() {
     sk.undoStack.push(cloneGraph(sk.graph));
     if (sk.undoStack.length > 50) sk.undoStack.shift();
@@ -145,6 +337,7 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
     sk.redoStack.push(cloneGraph(sk.graph));
     sk.graph = sk.undoStack.pop();
     sk.sel = null;
+    sk.multiSel = [];
     sk.pickFirst = null;
     closeInlinePopup();
     recompute();
@@ -157,6 +350,7 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
     sk.undoStack.push(cloneGraph(sk.graph));
     sk.graph = sk.redoStack.pop();
     sk.sel = null;
+    sk.multiSel = [];
     sk.pickFirst = null;
     closeInlinePopup();
     recompute();
@@ -171,15 +365,31 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
   }
 
   function screenToMm(px, py) {
+    if (sk3d && canvas) {
+      const ndcX = (px / Math.max(1, canvas.width)) * 2 - 1;
+      const ndcY = -(py / Math.max(1, canvas.height)) * 2 + 1;
+      _ray3.setFromCamera(new THREE.Vector2(ndcX, ndcY), sk3d.camera);
+      if (_ray3.ray.intersectPlane(sk3d.frame.plane3D, _hit3Tmp)) {
+        return world3ToSketchUV(_hit3Tmp);
+      }
+    }
     const cx = canvas.width * 0.5 + sk.panX;
     const cy = canvas.height * 0.5 + sk.panY;
     return { u: (px - cx) / sk.zoom, v: (cy - py) / sk.zoom };
   }
 
   function mmToScreen(u, v) {
+    if (sk3d && canvas) {
+      const p3 = sketchToWorld3(u, v).project(sk3d.camera);
+      return {
+        x: (p3.x * 0.5 + 0.5) * canvas.width,
+        y: (-p3.y * 0.5 + 0.5) * canvas.height,
+        behind: p3.z > 1.0,
+      };
+    }
     const cx = canvas.width * 0.5 + sk.panX;
     const cy = canvas.height * 0.5 + sk.panY;
-    return { x: cx + u * sk.zoom, y: cy - v * sk.zoom };
+    return { x: cx + u * sk.zoom, y: cy - v * sk.zoom, behind: false };
   }
 
   function fitView() {
@@ -203,6 +413,12 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
           maxR = Math.max(maxR, Math.abs(c.cx) + c.r + 14, Math.abs(c.cy) + c.r + 14);
         }
       }
+    }
+    if (sk3d) {
+      const fovRad = THREE.MathUtils.degToRad(sk3d.camera.fov);
+      const dist = Math.max(75, Math.min(340, (maxR * 2.25) / Math.tan(fovRad * 0.5)));
+      setSketchCameraPreset("lookat", dist);
+      return;
     }
     const minSide = Math.min(canvas.width || 680, canvas.height || 480);
     sk.zoom = Math.max(1.5, Math.min(8.5, (minSide * 0.42) / maxR));
@@ -482,6 +698,42 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
     constraintHitBoxes.push({ x0, y0, x1: x0 + s, y1: y0 + s, constraintId: k.id });
   }
 
+  function sampleCircle2D(cx, cy, r, segs = 48) {
+    const pts = [];
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+    }
+    return pts;
+  }
+
+  function sampleSlot2D(a, b, r, arcSegs = 12) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const ang = Math.atan2(dy, dx);
+    const pts = [];
+    for (let i = 0; i <= arcSegs; i++) {
+      const th = ang - Math.PI * 0.5 + (i / arcSegs) * Math.PI;
+      pts.push([b.x + Math.cos(th) * r, b.y + Math.sin(th) * r]);
+    }
+    for (let i = 0; i <= arcSegs; i++) {
+      const th = ang + Math.PI * 0.5 + (i / arcSegs) * Math.PI;
+      pts.push([a.x + Math.cos(th) * r, a.y + Math.sin(th) * r]);
+    }
+    return pts;
+  }
+
+  function traceLoop2D(pts, close = true) {
+    if (!pts || pts.length < 2) return false;
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const sp = mmToScreen(pts[i][0], pts[i][1]);
+      if (i === 0) ctx.moveTo(sp.x, sp.y);
+      else ctx.lineTo(sp.x, sp.y);
+    }
+    if (close) ctx.closePath();
+    return true;
+  }
+
   function drawCanvas() {
     if (!canvas || !ctx) return;
     dimHitBoxes = [];
@@ -489,81 +741,82 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
     const W = canvas.width;
     const H = canvas.height;
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = "#f8fbff";
-    ctx.fillRect(0, 0, W, H);
-
-    // 1) Rejilla milimétrica Fusion 360
-    const tl = screenToMm(0, 0);
-    const br = screenToMm(W, H);
-    const stepMinor = sk.zoom >= 3.5 ? 5 : 10;
-    const uStart = Math.floor(tl.u / stepMinor) * stepMinor;
-    const uEnd = Math.ceil(br.u / stepMinor) * stepMinor;
-    const vStart = Math.floor(br.v / stepMinor) * stepMinor;
-    const vEnd = Math.ceil(tl.v / stepMinor) * stepMinor;
-
-    for (let u = uStart; u <= uEnd; u += stepMinor) {
-      const p = mmToScreen(u, 0);
-      ctx.strokeStyle = u % 20 === 0 ? "#dbe7f5" : "#eef4fb";
-      ctx.lineWidth = u % 20 === 0 ? 1.15 : 0.8;
-      ctx.beginPath(); ctx.moveTo(p.x, 0); ctx.lineTo(p.x, H); ctx.stroke();
-    }
-    for (let v = vStart; v <= vEnd; v += stepMinor) {
-      const p = mmToScreen(0, v);
-      ctx.strokeStyle = v % 20 === 0 ? "#dbe7f5" : "#eef4fb";
-      ctx.lineWidth = v % 20 === 0 ? 1.15 : 0.8;
-      ctx.beginPath(); ctx.moveTo(0, p.y); ctx.lineTo(W, p.y); ctx.stroke();
+    if (!sk3d) {
+      ctx.fillStyle = "#f8fbff";
+      ctx.fillRect(0, 0, W, H);
     }
 
-    // 2) SÓLIDOS 3D DE FONDO (¡El sólido 3D NUNCA desaparece al bocetar encima de una cara!)
+    // 1) Rejilla 2D solo si no hay visor 3D (con sk3d la rejilla es 3D real sobre el plano del cuerpo!)
+    if (!sk3d) {
+      const tl = screenToMm(0, 0);
+      const br = screenToMm(W, H);
+      const stepMinor = sk.zoom >= 3.5 ? 5 : 10;
+      const uStart = Math.floor(tl.u / stepMinor) * stepMinor;
+      const uEnd = Math.ceil(br.u / stepMinor) * stepMinor;
+      const vStart = Math.floor(br.v / stepMinor) * stepMinor;
+      const vEnd = Math.ceil(tl.v / stepMinor) * stepMinor;
+      for (let u = uStart; u <= uEnd; u += stepMinor) {
+        const p = mmToScreen(u, 0);
+        ctx.strokeStyle = u % 20 === 0 ? "#dbe7f5" : "#eef4fb";
+        ctx.lineWidth = u % 20 === 0 ? 1.15 : 0.8;
+        ctx.beginPath(); ctx.moveTo(p.x, 0); ctx.lineTo(p.x, H); ctx.stroke();
+      }
+      for (let v = vStart; v <= vEnd; v += stepMinor) {
+        const p = mmToScreen(0, v);
+        ctx.strokeStyle = v % 20 === 0 ? "#dbe7f5" : "#eef4fb";
+        ctx.lineWidth = v % 20 === 0 ? 1.15 : 0.8;
+        ctx.beginPath(); ctx.moveTo(0, p.y); ctx.lineTo(W, p.y); ctx.stroke();
+      }
+    }
+
+    // 2) Resaltado proyectable de aristas del sólido 3D (cuando la herramienta Proyectar (P) está activa!)
     if (sk.show3DBackdrop && sk.backdrop3D?.bodies?.length) {
       for (let bIdx = 0; bIdx < sk.backdrop3D.bodies.length; bIdx++) {
         const b = sk.backdrop3D.bodies[bIdx];
         ctx.save();
-        // Relleno sutil del sólido existente debajo del plano
-        for (const poly of b.polys || []) {
-          if (poly.length < 3) continue;
-          ctx.beginPath();
-          poly.forEach((pt, idx) => {
-            const sp = mmToScreen(pt[0], pt[1]);
-            if (idx === 0) ctx.moveTo(sp.x, sp.y); else ctx.lineTo(sp.x, sp.y);
-          });
-          ctx.closePath();
-          ctx.fillStyle = b.isOnFace ? "rgba(100, 116, 139, 0.22)" : "rgba(148, 163, 184, 0.12)";
-          ctx.fill();
+        if (!sk3d) {
+          for (const poly of b.polys || []) {
+            if (poly.length < 3) continue;
+            traceLoop2D(poly, true);
+            ctx.fillStyle = b.isOnFace ? "rgba(100, 116, 139, 0.22)" : "rgba(148, 163, 184, 0.12)";
+            ctx.fill();
+          }
         }
-        // Aristas proyectables del sólido 3D
-        (b.edges || []).forEach((e, eIdx) => {
-          const isProjHov = sk.tool === "project" && sk.hoverProjTarget?.kind === "edge" && sk.hoverProjTarget.bodyIdx === bIdx && sk.hoverProjTarget.itemIdx === eIdx;
-          const s1 = mmToScreen(e[0], e[1]), s2 = mmToScreen(e[2], e[3]);
-          ctx.beginPath(); ctx.moveTo(s1.x, s1.y); ctx.lineTo(s2.x, s2.y);
-          ctx.strokeStyle = isProjHov ? "#9333ea" : b.isOnFace ? "#475569" : "#94a3b8";
-          ctx.lineWidth = isProjHov ? 3.6 : b.isOnFace ? 1.7 : 1.1;
-          ctx.stroke();
-        });
-        // Contornos circulares proyectables del sólido 3D (ej. cilindros, jefes, barrenos!)
-        (b.circles || []).forEach((c, cIdx) => {
-          const isProjHov = sk.tool === "project" && sk.hoverProjTarget?.kind === "circle" && sk.hoverProjTarget.bodyIdx === bIdx && sk.hoverProjTarget.itemIdx === cIdx;
-          const sc = mmToScreen(c.cx, c.cy);
-          ctx.beginPath(); ctx.arc(sc.x, sc.y, c.r * sk.zoom, 0, Math.PI * 2);
-          ctx.strokeStyle = isProjHov ? "#9333ea" : b.isOnFace ? "#475569" : "#94a3b8";
-          ctx.lineWidth = isProjHov ? 3.6 : b.isOnFace ? 1.7 : 1.1;
-          ctx.stroke();
-        });
+        // Aristas proyectables del sólido 3D (en modo 3D se resaltan al usar Proyectar P!)
+        if (sk.tool === "project" || !sk3d) {
+          (b.edges || []).forEach((e, eIdx) => {
+            const isProjHov = sk.tool === "project" && sk.hoverProjTarget?.kind === "edge" && sk.hoverProjTarget.bodyIdx === bIdx && sk.hoverProjTarget.itemIdx === eIdx;
+            const s1 = mmToScreen(e[0], e[1]), s2 = mmToScreen(e[2], e[3]);
+            ctx.beginPath(); ctx.moveTo(s1.x, s1.y); ctx.lineTo(s2.x, s2.y);
+            ctx.strokeStyle = isProjHov ? "#9333ea" : sk.tool === "project" ? "rgba(147, 51, 234, 0.35)" : b.isOnFace ? "#475569" : "#94a3b8";
+            ctx.lineWidth = isProjHov ? 4.0 : sk.tool === "project" ? 1.6 : b.isOnFace ? 1.7 : 1.1;
+            ctx.stroke();
+          });
+          (b.circles || []).forEach((c, cIdx) => {
+            const isProjHov = sk.tool === "project" && sk.hoverProjTarget?.kind === "circle" && sk.hoverProjTarget.bodyIdx === bIdx && sk.hoverProjTarget.itemIdx === cIdx;
+            traceLoop2D(sampleCircle2D(c.cx, c.cy, c.r, 48), true);
+            ctx.strokeStyle = isProjHov ? "#9333ea" : sk.tool === "project" ? "rgba(147, 51, 234, 0.35)" : b.isOnFace ? "#475569" : "#94a3b8";
+            ctx.lineWidth = isProjHov ? 4.0 : sk.tool === "project" ? 1.6 : b.isOnFace ? 1.7 : 1.1;
+            ctx.stroke();
+          });
+        }
         ctx.restore();
       }
     }
 
-    // 3) Ejes de Origen
+    // 3) Ejes de Origen proyectados en 3D sobre el plano del boceto
     const origin = mmToScreen(0, 0);
-    ctx.strokeStyle = "#ef4444"; ctx.lineWidth = 1.2;
-    ctx.beginPath(); ctx.moveTo(0, origin.y); ctx.lineTo(W, origin.y); ctx.stroke();
+    const uNeg = mmToScreen(-80, 0), uPos = mmToScreen(80, 0);
+    const vNeg = mmToScreen(0, -80), vPos = mmToScreen(0, 80);
+    ctx.strokeStyle = "rgba(239, 68, 68, 0.75)"; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(uNeg.x, uNeg.y); ctx.lineTo(uPos.x, uPos.y); ctx.stroke();
 
     const isRev = String(sk.feature?.mode_3d || "").toLowerCase() === "revolve";
     ctx.save();
-    ctx.strokeStyle = isRev ? "#2563eb" : "#22c55e";
-    ctx.lineWidth = isRev ? 2.4 : 1.2;
+    ctx.strokeStyle = isRev ? "#2563eb" : "rgba(34, 197, 94, 0.78)";
+    ctx.lineWidth = isRev ? 2.4 : 1.4;
     if (isRev) ctx.setLineDash([8, 4]);
-    ctx.beginPath(); ctx.moveTo(origin.x, 0); ctx.lineTo(origin.x, H); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(vNeg.x, vNeg.y); ctx.lineTo(vPos.x, vPos.y); ctx.stroke();
     ctx.restore();
 
     ctx.fillStyle = "#ffffff"; ctx.strokeStyle = "#475569"; ctx.lineWidth = 2;
@@ -580,13 +833,8 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
         const pts = prof.points || [];
         if (pts.length < 3) continue;
         ctx.save();
-        ctx.beginPath();
-        pts.forEach((p, idx) => {
-          const sp = mmToScreen(p[0], p[1]);
-          if (idx === 0) ctx.moveTo(sp.x, sp.y); else ctx.lineTo(sp.x, sp.y);
-        });
-        ctx.closePath();
-        ctx.fillStyle = prof.role === "hole" ? "rgba(255,255,255,0.9)" : "rgba(59, 130, 246, 0.21)";
+        traceLoop2D(pts, true);
+        ctx.fillStyle = prof.role === "hole" ? "rgba(255,255,255,0.45)" : "rgba(59, 130, 246, 0.24)";
         ctx.fill();
         ctx.restore();
       }
@@ -594,6 +842,7 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
 
     const isHighlighted = (kind, id) =>
       (sk.sel && sk.sel.kind === kind && sk.sel.id === id) ||
+      (sk.multiSel || []).some((m) => m.kind === kind && m.id === id) ||
       (sk.pickFirst && sk.pickFirst.kind === kind && sk.pickFirst.id === id);
 
     // 5) Líneas (Proyectadas = Morado Fusion #9333ea, Construcción = Naranja punteado, Normal = Azul Fusion)
@@ -647,47 +896,40 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
       ctx.restore();
     }
 
-    // 8) Círculos
+    // 8) Círculos (proyectados en perspectiva 3D real!)
     for (const c of sk.graph.circles) {
       const pc = getPt(sk.graph, c.center);
       if (!pc) continue;
-      const sc = mmToScreen(pc.x, pc.y);
       const sel = isHighlighted("circle", c.id);
       const isDimHover = sk.tool === "dim" && sk.hoverHit?.kind === "circle" && sk.hoverHit.id === c.id;
       const prof = sk.profiles.find((p) => p.id === c.id);
       const isHole = prof?.role === "hole";
       ctx.save();
-      ctx.beginPath(); ctx.arc(sc.x, sc.y, c.r * sk.zoom, 0, Math.PI * 2);
+      traceLoop2D(sampleCircle2D(pc.x, pc.y, c.r, 48), true);
       if (c.construction) ctx.setLineDash([7, 4]);
       else if (isHole && !c.projected) ctx.setLineDash([5, 3]);
       ctx.strokeStyle = sel ? "#f59e0b" : isDimHover ? "#0ea5e9" : c.projected ? "#9333ea" : c.construction ? "#f97316" : isHole ? "#e11d48" : "#1d4ed8";
-      ctx.lineWidth = sel || isDimHover ? 3.4 : c.projected ? 2.6 : 2.2;
+      ctx.lineWidth = sel || isDimHover ? 3.4 : c.projected ? 2.6 : 2.3;
       ctx.stroke();
       ctx.restore();
-      if (isDimHover) drawPill(sc.x, sc.y - c.r * sk.zoom - 14, `Ø ${(c.r * 2).toFixed(1)} mm`, "#0284c7");
+      if (isDimHover) {
+        const sTop = mmToScreen(pc.x, pc.y + c.r);
+        drawPill(sTop.x, sTop.y - 14, `Ø ${(c.r * 2).toFixed(1)} mm`, "#0284c7");
+      }
     }
 
-    // 9) Ranuras
+    // 9) Ranuras (proyectadas en perspectiva 3D real!)
     for (const s of sk.graph.slots) {
       const a = getPt(sk.graph, s.p1), b = getPt(sk.graph, s.p2);
       if (!a || !b) continue;
-      const cx = 0.5 * (a.x + b.x), cy = 0.5 * (a.y + b.y);
-      const len = Math.hypot(b.x - a.x, b.y - a.y);
-      const ang = Math.atan2(b.y - a.y, b.x - a.x);
-      const sc = mmToScreen(cx, cy);
       const sel = isHighlighted("slot", s.id);
       const prof = sk.profiles.find((p) => p.id === s.id);
       const isHole = prof?.role === "hole";
       ctx.save();
-      ctx.translate(sc.x, sc.y); ctx.rotate(-ang);
-      const hl = len * 0.5 * sk.zoom, rad = s.r * sk.zoom;
-      ctx.beginPath();
-      ctx.arc(-hl, 0, rad, Math.PI * 0.5, Math.PI * 1.5);
-      ctx.arc(hl, 0, rad, -Math.PI * 0.5, Math.PI * 0.5);
-      ctx.closePath();
+      traceLoop2D(sampleSlot2D(a, b, s.r, 12), true);
       if (s.construction) ctx.setLineDash([7, 4]); else if (isHole) ctx.setLineDash([5, 3]);
       ctx.strokeStyle = sel ? "#f59e0b" : s.construction ? "#f97316" : isHole ? "#e11d48" : "#1d4ed8";
-      ctx.lineWidth = sel ? 3.2 : 2.1;
+      ctx.lineWidth = sel ? 3.2 : 2.2;
       ctx.stroke();
       ctx.restore();
     }
@@ -821,44 +1063,41 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
 
     if (sk.placeStartSnap && sk.hoverSnap) {
       const a = sk.placeStartSnap, b = sk.hoverSnap;
-      const sa = mmToScreen(a.x, a.y), sb = mmToScreen(b.x, b.y);
+      const sMid = mmToScreen(0.5 * (a.x + b.x), 0.5 * (a.y + b.y));
       ctx.save();
       ctx.strokeStyle = "#2563eb";
-      ctx.fillStyle = "rgba(59, 130, 246, 0.14)";
+      ctx.fillStyle = "rgba(59, 130, 246, 0.16)";
       ctx.lineWidth = 2.2;
       ctx.setLineDash([5, 3]);
       if (sk.tool === "rect") {
-        ctx.beginPath();
-        ctx.rect(Math.min(sa.x, sb.x), Math.min(sa.y, sb.y), Math.abs(sb.x - sa.x), Math.abs(sb.y - sa.y));
+        traceLoop2D([[a.x, a.y], [b.x, a.y], [b.x, b.y], [a.x, b.y]], true);
         ctx.fill(); ctx.stroke(); ctx.restore();
-        drawPill(0.5 * (sa.x + sb.x), Math.min(sa.y, sb.y) - 14, `${Math.abs(b.x - a.x).toFixed(1)} × ${Math.abs(b.y - a.y).toFixed(1)} mm`, "#2563eb");
+        const sTop = mmToScreen(0.5 * (a.x + b.x), Math.max(a.y, b.y));
+        drawPill(sTop.x, sTop.y - 14, `${Math.abs(b.x - a.x).toFixed(1)} × ${Math.abs(b.y - a.y).toFixed(1)} mm`, "#2563eb");
       } else if (sk.tool === "circle") {
         const rMm = Math.hypot(b.x - a.x, b.y - a.y);
-        ctx.beginPath(); ctx.arc(sa.x, sa.y, rMm * sk.zoom, 0, Math.PI * 2);
+        traceLoop2D(sampleCircle2D(a.x, a.y, rMm, 44), true);
         ctx.fill(); ctx.stroke(); ctx.restore();
-        drawPill(sa.x, sa.y - rMm * sk.zoom - 14, `Ø ${(rMm * 2).toFixed(1)} mm`, "#2563eb");
+        const sTop = mmToScreen(a.x, a.y + rMm);
+        drawPill(sTop.x, sTop.y - 14, `Ø ${(rMm * 2).toFixed(1)} mm`, "#2563eb");
       } else if (sk.tool === "slot") {
         const len = Math.hypot(b.x - a.x, b.y - a.y);
-        const ang = Math.atan2(b.y - a.y, b.x - a.x);
-        const sc = mmToScreen(0.5 * (a.x + b.x), 0.5 * (a.y + b.y));
-        ctx.translate(sc.x, sc.y); ctx.rotate(-ang);
-        ctx.beginPath();
-        ctx.arc(-len * 0.5 * sk.zoom, 0, 3 * sk.zoom, Math.PI * 0.5, Math.PI * 1.5);
-        ctx.arc(len * 0.5 * sk.zoom, 0, 3 * sk.zoom, -Math.PI * 0.5, Math.PI * 0.5);
-        ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
-        drawPill(sc.x, sc.y - 18, `L ${len.toFixed(1)} mm`, "#2563eb");
+        traceLoop2D(sampleSlot2D(a, b, 3, 10), true);
+        ctx.fill(); ctx.stroke(); ctx.restore();
+        drawPill(sMid.x, sMid.y - 18, `L ${len.toFixed(1)} mm`, "#2563eb");
       } else if (sk.tool === "polygon") {
         const ap = Math.max(2, Math.hypot(b.x - a.x, b.y - a.y));
         const n = sk.polySides || 6;
-        const rad = (ap / Math.cos(Math.PI / n)) * sk.zoom;
-        ctx.beginPath();
+        const rad = ap / Math.cos(Math.PI / n);
+        const pts = [];
         for (let k = 0; k < n; k++) {
           const th = (k + 0.5) * ((Math.PI * 2) / n);
-          const px = sa.x + rad * Math.cos(th), py = sa.y - rad * Math.sin(th);
-          if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+          pts.push([a.x + rad * Math.cos(th), a.y + rad * Math.sin(th)]);
         }
-        ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
-        drawPill(sa.x, sa.y - rad - 14, `${n}L Ø ${(ap * 2).toFixed(1)}`, "#2563eb");
+        traceLoop2D(pts, true);
+        ctx.fill(); ctx.stroke(); ctx.restore();
+        const sTop = mmToScreen(a.x, a.y + rad);
+        drawPill(sTop.x, sTop.y - 14, `${n}L Ø ${(ap * 2).toFixed(1)}`, "#2563eb");
       } else {
         ctx.restore();
       }
@@ -1007,7 +1246,7 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
   // =========================================================================
   function getStatusPrompt() {
     const t = sk.tool;
-    if (t === "select") return L("Selec (V): Arrastra puntos/líneas · Clic en cualquier cota (mm) para cambiar medida · Ctrl+Z / Ctrl+Y", "Select (V): Drag points/lines · Click any mm dimension pill to edit · Ctrl+Z / Ctrl+Y");
+    if (t === "select") return L("Selec (V): Arrastra fondo o clic der. = Orbitar 3D · Ctrl+Clic = Selección múltiple · Esc = Solo Seleccionar", "Select (V): Drag background or right-drag = 3D Orbit · Ctrl+Click = Multi-select · Esc = Select only");
     if (t === "line") return sk.lineAnchorPt ? L("Línea (L): Clic siguiente punto (se une automáticamente a puntos ✕ o líneas ✕) · Esc o clic derecho para soltar", "Line (L): Click next point (auto-snaps to points ✕ & lines ✕) · Esc/Right-click to stop") : L("Línea (L): Clic 1 para iniciar · Toca puntos o cualquier línea para unir automáticamente", "Line (L): Click 1 to start · Touch points or lines to auto-join");
     if (t === "rect") return sk.placeStartSnap ? L("Rectángulo (R): Clic 2 para fijar tamaño y escribir W × H exactos", "Rectangle (R): Click 2 to set size & type exact W × H") : L("Rectángulo (R): Clic 1 para esquina inicial · Clic 2 para tamaño + medidas exactas", "Rectangle (R): Click 1 for start corner · Click 2 for size + exact dims");
     if (t === "circle") return sk.placeStartSnap ? L("Círculo (C): Clic 2 para fijar diámetro y escribir Ø exacto", "Circle (C): Click 2 to set diameter & type exact Ø") : L("Círculo (C): Clic 1 para centro · Clic 2 para diámetro + medida exacta", "Circle (C): Click 1 for center · Click 2 for diameter + exact input");
@@ -1264,8 +1503,55 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
     const conEl = container.querySelector("#sk-con-list");
     if (!propEl || !conEl) return;
 
-    if (!sk.sel) {
-      propEl.innerHTML = `<div class="empty-mini" style="padding:8px">${L("Clic en un punto, línea, círculo, spline o cota en el plano.", "Click any point, line, circle, spline, or dimension.")}</div>`;
+    if (sk.multiSel.length > 1) {
+      const cnt = sk.multiSel.length;
+      propEl.innerHTML = `
+        <div class="sk-prop-head">
+          <strong>✅ ${cnt} ${L("elementos seleccionados (Ctrl+Clic)", "items selected (Ctrl+Click)")}</strong>
+          <button type="button" id="sk-ms-clear" class="st-tool-chip">✕</button>
+        </div>
+        <div class="cad-quick-row" style="grid-template-columns:repeat(3,1fr);margin-top:6px">
+          <button type="button" id="sk-ms-const">Constr. (X)</button>
+          <button type="button" id="sk-ms-equal">${L("Igual (=)", "Equal (=)")}</button>
+          <button type="button" id="sk-ms-del" style="color:#e11d48">${L("Borrar", "Delete")}</button>
+        </div>`;
+      propEl.querySelector("#sk-ms-clear").addEventListener("click", () => { sk.multiSel = []; sk.sel = null; renderSidePanel(); drawCanvas(); });
+      propEl.querySelector("#sk-ms-const").addEventListener("click", () => {
+        pushUndo();
+        for (const it of sk.multiSel) {
+          const obj = it.kind === "line" ? getLine(sk.graph, it.id) : it.kind === "circle" ? getCircle(sk.graph, it.id) : it.kind === "spline" ? (sk.graph.splines || []).find((x) => x.id === it.id) : null;
+          if (obj) obj.construction = !obj.construction;
+        }
+        recompute(); renderSidePanel(); drawCanvas();
+      });
+      propEl.querySelector("#sk-ms-equal").addEventListener("click", () => {
+        const lines = sk.multiSel.filter((x) => x.kind === "line");
+        const circs = sk.multiSel.filter((x) => x.kind === "circle");
+        if (lines.length >= 2) {
+          pushUndo();
+          for (let i = 1; i < lines.length; i++) addConstraint(sk.graph, { type: "equal", kind: "line", a: lines[0].id, b: lines[i].id });
+          recompute(); renderSidePanel(); drawCanvas();
+        } else if (circs.length >= 2) {
+          pushUndo();
+          for (let i = 1; i < circs.length; i++) addConstraint(sk.graph, { type: "equal", kind: "circle", a: circs[0].id, b: circs[i].id });
+          recompute(); renderSidePanel(); drawCanvas();
+        }
+      });
+      propEl.querySelector("#sk-ms-del").addEventListener("click", () => {
+        pushUndo();
+        for (const it of sk.multiSel) {
+          if (it.kind === "line") deleteLine(sk.graph, it.id);
+          else if (it.kind === "circle") deleteCircle(sk.graph, it.id);
+          else if (it.kind === "arc") deleteArc(sk.graph, it.id);
+          else if (it.kind === "slot") deleteSlot(sk.graph, it.id);
+          else if (it.kind === "spline") deleteSpline(sk.graph, it.id);
+          else if (it.kind === "constraint") sk.graph.constraints = sk.graph.constraints.filter((c) => c.id !== it.id);
+        }
+        sk.multiSel = []; sk.sel = null;
+        recompute(); renderSidePanel(); drawCanvas();
+      });
+    } else if (!sk.sel) {
+      propEl.innerHTML = `<div class="empty-mini" style="padding:8px">${L("Clic en un elemento (Ctrl+Clic = múltiple) · Arrastra fondo o clic derecho para orbitar 3D.", "Click any item (Ctrl+Click = multi) · Drag background or right-drag to orbit 3D.")}</div>`;
     } else if (sk.sel.kind === "point") {
       const p = getPt(sk.graph, sk.sel.id);
       if (p) {
@@ -1423,7 +1709,9 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
     sk.undoStack = [];
     sk.redoStack = [];
     sk.sel = null;
+    sk.multiSel = [];
     sk.pickFirst = null;
+    sk.orbitMode = false;
     sk.lineAnchorId = null;
     sk.lineAnchorPt = null;
     sk.placeStartSnap = null;
@@ -1520,15 +1808,22 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
 
         <div class="cad-workspace">
           <div class="cad-viewport-col">
-            <div class="sk-canvas-wrap">
-              <canvas id="fusion-sketch-canvas" width="760" height="520"></canvas>
+            <div id="sk-canvas-wrap" class="sk-canvas-wrap sk-3d-wrap">
+              <canvas id="fusion-sketch-3d-canvas" class="sk-3d-canvas"></canvas>
+              <canvas id="fusion-sketch-canvas" class="sk-2d-overlay" width="760" height="520"></canvas>
+              <div class="cad-cam-bar sk-cam-bar">
+                <button type="button" data-sk-cam="lookat" title="${L("Alinear perpendicular al plano del boceto", "Look perpendicular at sketch plane")}">👁️ ${L("Plano", "Look At")}</button>
+                <button type="button" data-sk-cam="iso">Iso</button>
+                <button type="button" data-sk-cam="top">${L("Sup.", "Top")}</button>
+                <button type="button" data-sk-cam="front">${L("Frente", "Front")}</button>
+                <button type="button" data-sk-cam="right">${L("Der.", "Right")}</button>
+                <button type="button" id="btn-sk-orbit-toggle" title="${L("Activar/desactivar órbita 3D con clic izquierdo", "Toggle left-drag 3D orbit")}">🔄 ${L("Orbitar", "Orbit")}</button>
+              </div>
               <div id="sk-dim-popup" class="sk-dim-popup hidden"></div>
               <div id="sk-coord-pill" class="sk-coord-pill">U: 0.0 mm · V: 0.0 mm</div>
             </div>
             <div class="cad-legend">
-              <span>🟦 ${L("Perfil Cerrado", "Closed Profile")}</span>
-              <span>🟣 ${L("Morado = Arista Proyectada 3D", "Purple = Projected 3D Edge")}</span>
-              <span>🔍 ${L("Rueda=Zoom · Clic Der=Pan/Soltar · Ctrl+Z/Y", "Scroll=Zoom · Right-click=Pan/Stop · Ctrl+Z/Y")}</span>
+              <span>🔄 ${L("Arrastra clic der. (o fondo en Selec) = Orbitar 3D · Rueda = Zoom · Ctrl+Clic = Múltiple · Esc = Solo Seleccionar", "Right-drag (or Select bg drag) = 3D Orbit · Scroll = Zoom · Ctrl+Click = Multi · Esc = Select only")}</span>
             </div>
           </div>
 
@@ -1567,10 +1862,77 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
 
     canvas = container.querySelector("#fusion-sketch-canvas");
     ctx = canvas.getContext("2d");
+    const canvas3d = container.querySelector("#fusion-sketch-3d-canvas");
+    const wrapEl = container.querySelector("#sk-canvas-wrap");
     const coordPill = container.querySelector("#sk-coord-pill");
+    const btnOrbit = container.querySelector("#btn-sk-orbit-toggle");
+
+    initSketch3D(canvas3d, wrapEl);
+
+    function setOrbitMode(on) {
+      sk.orbitMode = !!on;
+      btnOrbit?.classList.toggle("active", sk.orbitMode);
+      canvas.style.cursor = sk.orbitMode ? "grab" : sk.tool === "select" ? "default" : "crosshair";
+    }
+
+    container.querySelectorAll("[data-sk-cam]").forEach((b) =>
+      b.addEventListener("click", () => setSketchCameraPreset(b.dataset.skCam))
+    );
+    btnOrbit?.addEventListener("click", () => setOrbitMode(!sk.orbitMode));
+
+    function tryApplyConstraintToMultiSel(conTool) {
+      const ms = sk.multiSel || [];
+      if (ms.length < 1) return false;
+      if (conTool === "c_hv") {
+        const lines = ms.filter((x) => x.kind === "line");
+        if (!lines.length) return false;
+        pushUndo();
+        for (const it of lines) {
+          const l = getLine(sk.graph, it.id);
+          if (!l) continue;
+          const a = getPt(sk.graph, l.p1), b = getPt(sk.graph, l.p2);
+          if (a && b) addConstraint(sk.graph, { type: Math.abs(b.x - a.x) >= Math.abs(b.y - a.y) ? "horizontal" : "vertical", line: l.id });
+        }
+        recompute(); renderSidePanel(); drawCanvas();
+        return true;
+      }
+      if (conTool === "c_fix") {
+        const pts = ms.filter((x) => x.kind === "point");
+        if (!pts.length) return false;
+        pushUndo();
+        for (const it of pts) {
+          const p = getPt(sk.graph, it.id);
+          if (p) addConstraint(sk.graph, { type: "fix", p: p.id, x: p.x, y: p.y });
+        }
+        recompute(); renderSidePanel(); drawCanvas();
+        return true;
+      }
+      if (ms.length >= 2) {
+        const [a, b] = ms;
+        if (conTool === "c_parallel" && a.kind === "line" && b.kind === "line") {
+          pushUndo(); addConstraint(sk.graph, { type: "parallel", l1: a.id, l2: b.id }); recompute(); renderSidePanel(); drawCanvas(); return true;
+        }
+        if (conTool === "c_perp" && a.kind === "line" && b.kind === "line") {
+          pushUndo(); addConstraint(sk.graph, { type: "perpendicular", l1: a.id, l2: b.id }); recompute(); renderSidePanel(); drawCanvas(); return true;
+        }
+        if (conTool === "c_equal" && a.kind === b.kind && (a.kind === "line" || a.kind === "circle")) {
+          pushUndo(); addConstraint(sk.graph, { type: "equal", kind: a.kind, a: a.id, b: b.id }); recompute(); renderSidePanel(); drawCanvas(); return true;
+        }
+        if (conTool === "c_concentric" && a.kind === "circle" && b.kind === "circle") {
+          pushUndo(); addConstraint(sk.graph, { type: "concentric", c1: a.id, c2: b.id }); recompute(); renderSidePanel(); drawCanvas(); return true;
+        }
+        if (conTool === "c_coincident" && a.kind === "point" && b.kind === "point") {
+          pushUndo(); addConstraint(sk.graph, { type: "coincident", a: a.id, b: b.id }); recompute(); renderSidePanel(); drawCanvas(); return true;
+        }
+      }
+      return false;
+    }
 
     function setTool(newTool) {
       if (sk.tool === "spline" && sk.splineDraftIds.length >= 2) finishSplineDraft(false);
+      if (newTool.startsWith("c_") && tryApplyConstraintToMultiSel(newTool)) return;
+      sk.orbitMode = false;
+      btnOrbit?.classList.remove("active");
       sk.tool = newTool;
       sk.pickFirst = null;
       sk.lineAnchorId = null;
@@ -1587,7 +1949,15 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
     }
 
     container.querySelectorAll("[data-sktool]").forEach((b) => b.addEventListener("click", () => setTool(b.dataset.sktool)));
-    container.querySelector("#sk-plane-sel").addEventListener("change", (e) => { sk.plane = e.target.value; });
+    container.querySelector("#sk-plane-sel").addEventListener("change", (e) => {
+      sk.plane = e.target.value;
+      if (sk3d) {
+        const originCad = sk.backdrop3D?.originCad || { x: Number(sk.feature?.x) || 0, y: Number(sk.feature?.y) || 0, z: Number(sk.feature?.z) || 0 };
+        sk3d.frame = buildSketchPlaneFrame(sk.plane, originCad);
+        rebuildSketch3DGrid();
+        setSketchCameraPreset("lookat");
+      }
+    });
     container.querySelector("#btn-sk-undo").addEventListener("click", doUndo);
     container.querySelector("#btn-sk-redo").addEventListener("click", doRedo);
     container.querySelector("#btn-sk-fit").addEventListener("click", fitView);
@@ -1596,10 +1966,14 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
 
     const btnConstr = container.querySelector("#btn-sk-constr-btn");
     const toggleConstruction = () => {
-      if (sk.sel && (sk.sel.kind === "line" || sk.sel.kind === "circle" || sk.sel.kind === "spline")) {
+      const targets = sk.multiSel.length ? sk.multiSel : sk.sel ? [sk.sel] : [];
+      const valid = targets.filter((t) => t.kind === "line" || t.kind === "circle" || t.kind === "spline");
+      if (valid.length) {
         pushUndo();
-        const obj = sk.sel.kind === "line" ? getLine(sk.graph, sk.sel.id) : sk.sel.kind === "circle" ? getCircle(sk.graph, sk.sel.id) : sk.graph.splines.find((x) => x.id === sk.sel.id);
-        if (obj) obj.construction = !obj.construction;
+        for (const it of valid) {
+          const obj = it.kind === "line" ? getLine(sk.graph, it.id) : it.kind === "circle" ? getCircle(sk.graph, it.id) : (sk.graph.splines || []).find((x) => x.id === it.id);
+          if (obj) obj.construction = !obj.construction;
+        }
         recompute(); renderSidePanel(); drawCanvas();
       } else {
         sk.constructionMode = !sk.constructionMode;
@@ -1608,7 +1982,7 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
     };
     btnConstr.addEventListener("click", toggleConstruction);
 
-    container.querySelector("#pal-show-3d").addEventListener("change", (e) => { sk.show3DBackdrop = e.target.checked; drawCanvas(); });
+    container.querySelector("#pal-show-3d").addEventListener("change", (e) => { sk.show3DBackdrop = e.target.checked; update3DCameraAndRender(); });
     container.querySelector("#pal-auto-con").addEventListener("change", (e) => { sk.autoConstraints = e.target.checked; });
     container.querySelector("#pal-snap-grid").addEventListener("change", (e) => { sk.snapToGrid = e.target.checked; });
     container.querySelector("#pal-show-con").addEventListener("change", (e) => { sk.showConstraints = e.target.checked; drawCanvas(); });
@@ -1630,10 +2004,9 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
     });
 
     // =====================================================================
-    // INTERACCIÓN DE PUNTERO (2-CLICS FUSION + AUTO-UNIÓN + PROJECT 3D)
+    // INTERACCIÓN DE PUNTERO: ÓRBITA 3D LIBRE + 2-CLICS FUSION + CTRL MÚLTIPLE
     // =====================================================================
-    let isPanning = false;
-    let panStart = null;
+    let camDrag = null; // { mode: "orbit"|"pan", startX, startY, lastX, lastY, moved, button, wasEmptySelect }
 
     function evtToCanvasXY(ev) {
       const rect = canvas.getBoundingClientRect();
@@ -1646,18 +2019,28 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
     canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
-      sk.zoom = Math.max(1.2, Math.min(20, sk.zoom * (e.deltaY < 0 ? 1.15 : 0.87)));
-      drawCanvas();
+      if (sk3d) {
+        const factor = e.deltaY < 0 ? 0.88 : 1.13;
+        sk3d.radius = Math.max(22, Math.min(520, sk3d.radius * factor));
+        update3DCameraAndRender();
+      } else {
+        sk.zoom = Math.max(1.2, Math.min(20, sk.zoom * (e.deltaY < 0 ? 1.15 : 0.87)));
+        drawCanvas();
+      }
     }, { passive: false });
 
     canvas.addEventListener("pointerdown", (ev) => {
       const { px, py } = evtToCanvasXY(ev);
+      // Botón derecho = Orbitar 3D (o soltar cadena si es clic corto sin arrastrar); Botón medio / Shift+Der = Pan 3D
       if (ev.button === 2 || ev.button === 1) {
-        if (sk.tool === "line" && sk.lineAnchorPt) { sk.lineAnchorId = null; sk.lineAnchorPt = null; updateStatusBar(); drawCanvas(); return; }
-        if (sk.tool === "spline" && sk.splineDraftIds.length >= 2) { finishSplineDraft(false); return; }
-        if (sk.placeStartSnap) { sk.placeStartSnap = null; updateStatusBar(); drawCanvas(); return; }
-        isPanning = true;
-        panStart = { x: ev.clientX - sk.panX, y: ev.clientY - sk.panY };
+        const mode = ev.button === 1 || ev.shiftKey ? "pan" : "orbit";
+        camDrag = { mode, startX: ev.clientX, startY: ev.clientY, lastX: ev.clientX, lastY: ev.clientY, moved: false, button: ev.button, wasEmptySelect: false };
+        return;
+      }
+
+      // Modo botón "🔄 Orbitar" explícito -> clic izquierdo siempre orbita 3D!
+      if (sk.orbitMode) {
+        camDrag = { mode: ev.shiftKey ? "pan" : "orbit", startX: ev.clientX, startY: ev.clientY, lastX: ev.clientX, lastY: ev.clientY, moved: false, button: 0, wasEmptySelect: false };
         return;
       }
 
@@ -1668,6 +2051,7 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
         const hitDim = hitTestBoxList(dimHitBoxes, px, py);
         if (hitDim) {
           sk.sel = { kind: "constraint", id: hitDim.constraintId };
+          sk.multiSel = [sk.sel];
           openInlinePopup({
             title: hitDim.label,
             fields: [{ key: "v", label: hitDim.unit === "°" ? "∠" : "mm", value: hitDim.value, min: 0.5, max: 400, unit: hitDim.unit }],
@@ -1680,7 +2064,7 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
           return;
         }
         const hitCon = hitTestBoxList(constraintHitBoxes, px, py);
-        if (hitCon) { sk.sel = { kind: "constraint", id: hitCon.constraintId }; renderSidePanel(); drawCanvas(); return; }
+        if (hitCon) { sk.sel = { kind: "constraint", id: hitCon.constraintId }; sk.multiSel = [sk.sel]; renderSidePanel(); drawCanvas(); return; }
       }
 
       // 2) Restricciones, Dim, Project, Trim, Fillet, Offset, Mirror
@@ -1756,34 +2140,44 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
         return;
       }
 
-      // 6) SELECCIONAR / MOVER (V)
+      // 6) SELECCIONAR / MOVER (V) + CTRL+CLIC MÚLTIPLE + ARRASTRAR FONDO PARA ORBITAR 3D!
       if (sk.tool === "select") {
         const hit = hitTestGeometry(raw.u, raw.v, "any");
         if (hit) {
+          if (ev.ctrlKey || ev.metaKey) {
+            // Ctrl+Clic: agregar o quitar de la selección múltiple!
+            const idx = sk.multiSel.findIndex((m) => m.kind === hit.kind && m.id === hit.id);
+            if (idx >= 0) sk.multiSel.splice(idx, 1);
+            else sk.multiSel.push(hit);
+            sk.sel = sk.multiSel[sk.multiSel.length - 1] || null;
+            renderSidePanel(); drawCanvas();
+            return;
+          }
           sk.sel = hit;
-          pushUndo();
+          sk.multiSel = [hit];
           if (hit.kind === "point") {
             const p = getPt(sk.graph, hit.id);
-            sk.dragging = { kind: "point", id: hit.id, startRaw: raw, orig: [[p.id, p.x, p.y]] };
+            sk.dragging = { kind: "point", id: hit.id, startRaw: raw, orig: [[p.id, p.x, p.y]], moved: false };
           } else if (hit.kind === "line") {
             const l = getLine(sk.graph, hit.id);
             const p1 = getPt(sk.graph, l.p1), p2 = getPt(sk.graph, l.p2);
-            sk.dragging = { kind: "line", id: hit.id, startRaw: raw, orig: [[p1.id, p1.x, p1.y], [p2.id, p2.x, p2.y]] };
+            sk.dragging = { kind: "line", id: hit.id, startRaw: raw, orig: [[p1.id, p1.x, p1.y], [p2.id, p2.x, p2.y]], moved: false };
           } else if (hit.kind === "circle") {
             const c = getCircle(sk.graph, hit.id);
             const pc = getPt(sk.graph, c.center);
-            sk.dragging = { kind: "circle", id: hit.id, startRaw: raw, orig: [[pc.id, pc.x, pc.y]] };
+            sk.dragging = { kind: "circle", id: hit.id, startRaw: raw, orig: [[pc.id, pc.x, pc.y]], moved: false };
           } else if (hit.kind === "slot") {
             const s = sk.graph.slots.find((x) => x.id === hit.id);
             const p1 = getPt(sk.graph, s.p1), p2 = getPt(sk.graph, s.p2);
-            sk.dragging = { kind: "slot", id: hit.id, startRaw: raw, orig: [[p1.id, p1.x, p1.y], [p2.id, p2.x, p2.y]] };
+            sk.dragging = { kind: "slot", id: hit.id, startRaw: raw, orig: [[p1.id, p1.x, p1.y], [p2.id, p2.x, p2.y]], moved: false };
           } else if (hit.kind === "spline") {
             const sp = (sk.graph.splines || []).find((x) => x.id === hit.id);
-            sk.dragging = { kind: "spline", id: hit.id, startRaw: raw, orig: (sp?.pts || []).map((id) => { const p = getPt(sk.graph, id); return [id, p.x, p.y]; }) };
+            sk.dragging = { kind: "spline", id: hit.id, startRaw: raw, orig: (sp?.pts || []).map((id) => { const p = getPt(sk.graph, id); return [id, p.x, p.y]; }), moved: false };
           }
           renderSidePanel(); drawCanvas();
         } else {
-          sk.sel = null; renderSidePanel(); drawCanvas();
+          // Clic/arrastre en espacio vacío con Selec (V) -> ¡Orbitar 3D igual que en modo modelado!
+          camDrag = { mode: ev.shiftKey ? "pan" : "orbit", startX: ev.clientX, startY: ev.clientY, lastX: ev.clientX, lastY: ev.clientY, moved: false, button: 0, wasEmptySelect: !ev.ctrlKey && !ev.metaKey };
         }
         return;
       }
@@ -1791,13 +2185,11 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
       // 7) CREACIÓN EN 2 CLICS (ESTILO FUSION 360) PARA RECT, CIRCLE, SLOT, POLYGON!
       if (["rect", "circle", "slot", "polygon"].includes(sk.tool)) {
         if (!sk.placeStartSnap) {
-          // CLICK 1: Fijar inicio / centro
           sk.placeStartSnap = snap;
           sk.placeDownScreen = { x: ev.clientX, y: ev.clientY };
           updateStatusBar();
           drawCanvas();
         } else {
-          // CLICK 2: Fijar tamaño y abrir INPUT INMEDIATO DE MEDIDAS!
           const start = sk.placeStartSnap;
           sk.placeStartSnap = null;
           sk.placeDownScreen = null;
@@ -1808,11 +2200,33 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
     });
 
     canvas.addEventListener("pointermove", (ev) => {
-      const { px, py } = evtToCanvasXY(ev);
-      if (isPanning && panStart) {
-        sk.panX = ev.clientX - panStart.x; sk.panY = ev.clientY - panStart.y;
-        drawCanvas(); return;
+      if (camDrag) {
+        const dx = ev.clientX - camDrag.lastX;
+        const dy = ev.clientY - camDrag.lastY;
+        if (!camDrag.moved && Math.hypot(ev.clientX - camDrag.startX, ev.clientY - camDrag.startY) >= 4) {
+          camDrag.moved = true;
+        }
+        camDrag.lastX = ev.clientX;
+        camDrag.lastY = ev.clientY;
+        if (camDrag.moved && sk3d) {
+          if (camDrag.mode === "orbit") {
+            sk3d.theta -= dx * 0.0085;
+            sk3d.phi = Math.max(0.002, Math.min(Math.PI - 0.02, sk3d.phi - dy * 0.0085));
+          } else {
+            // Pan 3D perpendicular a la vista de cámara
+            const panScale = sk3d.radius * 0.0014;
+            const forward = new THREE.Vector3().subVectors(sk3d.target, sk3d.camera.position).normalize();
+            const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+            if (right.lengthSq() < 0.01) right.set(1, 0, 0);
+            const up = new THREE.Vector3().crossVectors(right, forward).normalize();
+            sk3d.target.addScaledVector(right, -dx * panScale).addScaledVector(up, dy * panScale);
+          }
+          update3DCameraAndRender();
+        }
+        return;
       }
+
+      const { px, py } = evtToCanvasXY(ev);
       const raw = screenToMm(px, py);
       const snap = findSketchSnap(sk.graph, raw.u, raw.v, sk.zoom, {
         snapToGrid: sk.snapToGrid,
@@ -1827,10 +2241,15 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
 
       if (sk.dragging) {
         const du = raw.u - sk.dragging.startRaw.u, dv = raw.v - sk.dragging.startRaw.v;
+        if (!sk.dragging.moved) {
+          if (Math.hypot(du, dv) < 0.25) return;
+          sk.dragging.moved = true;
+          pushUndo();
+        }
         const pinned = [];
         for (const [pid, ox, oy] of sk.dragging.orig) {
           const p = getPt(sk.graph, pid);
-          if (!p || p.fixed) continue;
+          if (!p || p.fixed || p.projected) continue;
           if (sk.dragging.kind === "point" && (snap.type === "coincident" || snap.type === "point_on_line" || snap.type === "midpoint")) {
             p.x = snap.x; p.y = snap.y;
           } else { p.x = ox + du; p.y = oy + dv; }
@@ -1842,19 +2261,32 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
     });
 
     canvas.addEventListener("pointerup", (ev) => {
-      isPanning = false;
+      if (camDrag) {
+        const cd = camDrag;
+        camDrag = null;
+        if (!cd.moved) {
+          if (cd.button === 2) {
+            if (sk.tool === "line" && sk.lineAnchorPt) { sk.lineAnchorId = null; sk.lineAnchorPt = null; updateStatusBar(); drawCanvas(); return; }
+            if (sk.tool === "spline" && sk.splineDraftIds.length >= 2) { finishSplineDraft(false); return; }
+            if (sk.placeStartSnap) { sk.placeStartSnap = null; updateStatusBar(); drawCanvas(); return; }
+          } else if (cd.wasEmptySelect) {
+            sk.sel = null; sk.multiSel = []; renderSidePanel(); drawCanvas();
+          }
+        }
+        return;
+      }
       if (sk.dragging) {
-        if (sk.dragging.kind === "point" && sk.autoConstraints && sk.hoverSnap) {
+        const wasMoved = sk.dragging.moved;
+        if (wasMoved && sk.dragging.kind === "point" && sk.autoConstraints && sk.hoverSnap) {
           const pid = sk.dragging.id;
           if (sk.hoverSnap.type === "coincident" && sk.hoverSnap.ptId && sk.hoverSnap.ptId !== pid) addConstraint(sk.graph, { type: "coincident", a: pid, b: sk.hoverSnap.ptId });
           else if (sk.hoverSnap.type === "point_on_line" && sk.hoverSnap.lineId) addConstraint(sk.graph, { type: "point_on_line", p: pid, line: sk.hoverSnap.lineId });
           else if (sk.hoverSnap.type === "midpoint" && sk.hoverSnap.lineId) addConstraint(sk.graph, { type: "midpoint", p: pid, line: sk.hoverSnap.lineId });
         }
         sk.dragging = null;
-        recompute(); renderSidePanel(); drawCanvas();
+        if (wasMoved) { recompute(); renderSidePanel(); drawCanvas(); }
         return;
       }
-      // Soporte híbrido táctil/arrastre: si el usuario arrastró > 18px y soltó, completa el 2° punto!
       if (sk.placeStartSnap && sk.placeDownScreen && sk.hoverSnap) {
         if (Math.hypot(ev.clientX - sk.placeDownScreen.x, ev.clientY - sk.placeDownScreen.y) > 18) {
           const start = sk.placeStartSnap;
@@ -1865,9 +2297,9 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
         }
       }
     });
-    canvas.addEventListener("pointerleave", () => { isPanning = false; });
+    canvas.addEventListener("pointerleave", () => { camDrag = null; });
 
-    // Atajos oficiales de Fusion 360 + Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z
+    // Atajos oficiales de Fusion 360 + Esc siempre deja SOLO Seleccionar + Ctrl+Z / Ctrl+Y
     keyHandler = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
         if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
@@ -1879,6 +2311,21 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
         if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
         e.preventDefault();
         doRedo();
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        const hadActiveTool = sk.tool !== "select" || sk.orbitMode || sk.lineAnchorPt || sk.placeStartSnap || sk.splineDraftIds.length || sk.inlinePopup;
+        sk.lineAnchorId = null; sk.lineAnchorPt = null;
+        sk.placeStartSnap = null; sk.pickFirst = null; sk.arcStepPts = []; sk.splineDraftIds = [];
+        closeInlinePopup();
+        setOrbitMode(false);
+        if (hadActiveTool) {
+          setTool("select");
+        } else {
+          sk.sel = null; sk.multiSel = [];
+          renderSidePanel(); drawCanvas();
+        }
         return;
       }
       if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA")) return;
@@ -1895,20 +2342,18 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
       else if (k === "m") setTool("mirror");
       else if (k === "x") toggleConstruction();
       else if (k === "enter" && sk.tool === "spline" && sk.splineDraftIds.length >= 2) finishSplineDraft(false);
-      else if (k === "escape") {
-        sk.lineAnchorId = null; sk.lineAnchorPt = null;
-        sk.placeStartSnap = null; sk.pickFirst = null; sk.arcStepPts = []; sk.splineDraftIds = [];
-        closeInlinePopup();
-        setTool("select");
-      } else if ((k === "delete" || k === "backspace") && sk.sel) {
+      else if ((k === "delete" || k === "backspace") && (sk.multiSel.length || sk.sel)) {
+        const list = sk.multiSel.length ? sk.multiSel : [sk.sel];
         pushUndo();
-        if (sk.sel.kind === "line") deleteLine(sk.graph, sk.sel.id);
-        else if (sk.sel.kind === "circle") deleteCircle(sk.graph, sk.sel.id);
-        else if (sk.sel.kind === "arc") deleteArc(sk.graph, sk.sel.id);
-        else if (sk.sel.kind === "slot") deleteSlot(sk.graph, sk.sel.id);
-        else if (sk.sel.kind === "spline") deleteSpline(sk.graph, sk.sel.id);
-        else if (sk.sel.kind === "constraint") sk.graph.constraints = sk.graph.constraints.filter((c) => c.id !== sk.sel.id);
-        sk.sel = null;
+        for (const it of list) {
+          if (it.kind === "line") deleteLine(sk.graph, it.id);
+          else if (it.kind === "circle") deleteCircle(sk.graph, it.id);
+          else if (it.kind === "arc") deleteArc(sk.graph, it.id);
+          else if (it.kind === "slot") deleteSlot(sk.graph, it.id);
+          else if (it.kind === "spline") deleteSpline(sk.graph, it.id);
+          else if (it.kind === "constraint") sk.graph.constraints = sk.graph.constraints.filter((c) => c.id !== it.id);
+        }
+        sk.sel = null; sk.multiSel = [];
         recompute(); renderSidePanel(); drawCanvas();
       }
     };
@@ -1924,6 +2369,7 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
       window.removeEventListener("keydown", keyHandler);
       keyHandler = null;
     }
+    disposeSketch3D();
     container = null;
     canvas = null;
     ctx = null;

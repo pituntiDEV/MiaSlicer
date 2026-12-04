@@ -15,8 +15,8 @@
 
 import * as THREE from "./vendor/three.module.min.js";
 import { OrbitControls } from "./vendor/OrbitControls.js";
-import { cadIcon } from "./cad_icons.js?v=17";
-import { createFusionSketchEditor } from "./cad_sketch_editor.js?v=17";
+import { cadIcon } from "./cad_icons.js?v=19";
+import { createFusionSketchEditor } from "./cad_sketch_editor.js?v=19";
 
 const METRIC_BORES = {
   M2: 4.2, M2_5: 5.0, "M2.5": 5.0, M3: 6.0, M4: 7.6, M5: 9.2, M6: 10.8, M8: 13.8,
@@ -304,6 +304,8 @@ export function createCadStudio({
     constructionPlanes: [], // [{ id, name, basePlane: "XY"|"XZ"|"YZ", offset: 15, visible: true }]
     selectedId: null,
     selectedFace: null,
+    selectedFaces: [],
+    selectedEdges: [],
     selectedProfile: null,
     rollbackIndex: null,
     viewMode: "design",
@@ -324,6 +326,9 @@ export function createCadStudio({
     showOrigin: true,
     foldersOpen: { origin: true, construct: true, bodies: true, sketches: true },
     showShortcuts: false,
+
+    // Diálogo flotante de operación en vivo estilo Fusion 360 (Extruir, Fillet, Shell, Barreno, etc.)
+    opDialog: null,
 
     // Historial global 3D (Ctrl+Z / Ctrl+Y)
     undo3D: [],
@@ -349,6 +354,7 @@ export function createCadStudio({
   }
 
   function doUndo3D() {
+    if (st.opDialog) { cancelOpDialog(); return; }
     if (!st.undo3D.length) {
       showToast(L("Nada que deshacer", "Nothing to undo"), 1400);
       return;
@@ -360,6 +366,8 @@ export function createCadStudio({
     st.selectedId = snap.selectedId;
     st.rollbackIndex = snap.rollbackIndex ?? null;
     st.selectedFace = null;
+    st.selectedFaces = [];
+    st.selectedEdges = [];
     st.selectedProfile = null;
     clearFaceHighlight();
     renderFeatureTreeAndInspector();
@@ -369,6 +377,7 @@ export function createCadStudio({
   }
 
   function doRedo3D() {
+    if (st.opDialog) cancelOpDialog(true);
     if (!st.redo3D.length) {
       showToast(L("Nada que rehacer", "Nothing to redo"), 1400);
       return;
@@ -380,6 +389,8 @@ export function createCadStudio({
     st.selectedId = snap.selectedId;
     st.rollbackIndex = snap.rollbackIndex ?? null;
     st.selectedFace = null;
+    st.selectedFaces = [];
+    st.selectedEdges = [];
     st.selectedProfile = null;
     clearFaceHighlight();
     renderFeatureTreeAndInspector();
@@ -408,6 +419,8 @@ export function createCadStudio({
     if (st.rollbackIndex !== null) st.rollbackIndex = pos + 1;
     st.selectedId = feat.id;
     st.selectedFace = null;
+    st.selectedFaces = [];
+    st.selectedEdges = [];
     st.selectedProfile = null;
     st.pickingSketchPlane = false;
     st.viewMode = "design";
@@ -550,7 +563,44 @@ export function createCadStudio({
       }
       bodies.push({ id: f.id, name: f.name || f.type, isOnFace, polys, circles, edges });
     }
-    return { bodies };
+
+    // Construir mallas Three.js 3D REALES de todos los cuerpos visibles para que el sólido 3D se vea y se pueda ORBITAR en Boceto!
+    const meshes3D = [];
+    const spools = getSpoolColors() || ["#4EA8DE", "#FF5D8F", "#2EC4B6", "#FFB703"];
+    const fallbackCols = ["#4EA8DE", "#FF5D8F", "#2EC4B6", "#FFB703"];
+    for (const f of getActiveTimelineFeatures()) {
+      if (f.visible === false) continue;
+      if (f.type === "sketch_feature" && String(f.mode_3d || "").toLowerCase() === "sketch_only") continue;
+      const isEditingSelf = f.id === sketchFeat.id;
+      const geom = createThreeGeometryForFeature(f);
+      const op = f.op || "join";
+      const spIdx = Math.max(0, Math.min(3, (Number(f.spool) || 1) - 1));
+      const baseCol = spools[spIdx] || fallbackCols[spIdx];
+      let mat;
+      if (op === "cut") {
+        mat = new THREE.MeshStandardMaterial({ color: 0xff3b5c, transparent: true, opacity: 0.28, roughness: 0.4, depthWrite: false });
+      } else if (isEditingSelf) {
+        mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(baseCol), transparent: true, opacity: 0.34, roughness: 0.4, metalness: 0.05 });
+      } else {
+        mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(baseCol), roughness: 0.38, metalness: 0.06 });
+      }
+      const mesh = new THREE.Mesh(geom, mat);
+      const h = featureHeight(f);
+      mesh.position.set(Number(f.x) || 0, (Number(f.z) || 0) + h * 0.5, -(Number(f.y) || 0));
+      const rx = THREE.MathUtils.degToRad(Number(f.rx) || 0), ry = THREE.MathUtils.degToRad(Number(f.ry) || 0), rz = THREE.MathUtils.degToRad(Number(f.rz) || 0);
+      mesh.quaternion.copy(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rz))
+        .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, -1), ry))
+        .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), rx));
+      mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geom, 24), new THREE.LineBasicMaterial({ color: 0x334155, transparent: true, opacity: 0.42 })));
+      mesh.userData = { featureId: f.id, name: f.name || f.type };
+      meshes3D.push(mesh);
+    }
+
+    return {
+      bodies,
+      meshes3D,
+      originCad: { x: sx, y: sy, z: sz },
+    };
   }
 
   function extractProfileEntitiesFromSketch(sketchFeat, profileIdx = -1) {
@@ -634,12 +684,15 @@ export function createCadStudio({
 
   function openSketchEditorFor(feat, isNew = false) {
     if (!hostEl || !feat) return;
+    if (st.opDialog) cancelOpDialog(true);
     stopTimelinePlay();
     unbind3DKeys();
     const backdrop = buildBackdrop3DForSketch(feat);
     st.editingSketchId = feat.id;
     st.editingSketchIsNew = isNew;
     st.selectedFace = null;
+    st.selectedFaces = [];
+    st.selectedEdges = [];
     st.selectedProfile = null;
     st.pickingSketchPlane = false;
     disposeViewport();
@@ -661,17 +714,61 @@ export function createCadStudio({
   let constructPlanesGroup = null;
   let extrudeArrowGroup = null;
   let measureGroup = null;
+  let selectionHighlightGroup = null;
   let csgMesh = null;
-  let faceHighlightMesh = null;
-  let faceHighlightEdges = null;
   let sectionPlane = null;
   const pickMeshes = [];
   const planePickMeshes = [];
   const arrowPickMeshes = [];
 
   function clearFaceHighlight() {
-    if (faceHighlightMesh && scene) { scene.remove(faceHighlightMesh); faceHighlightMesh.geometry.dispose(); faceHighlightMesh.material.dispose(); faceHighlightMesh = null; }
-    if (faceHighlightEdges && scene) { scene.remove(faceHighlightEdges); faceHighlightEdges.geometry.dispose(); faceHighlightEdges.material.dispose(); faceHighlightEdges = null; }
+    clearGroup(selectionHighlightGroup);
+  }
+
+  function clearAll3DSelection() {
+    st.selectedFaces = [];
+    st.selectedEdges = [];
+    st.selectedFace = null;
+    st.selectedProfile = null;
+    clearFaceHighlight();
+  }
+
+  function rebuildSelectionHighlights() {
+    clearGroup(selectionHighlightGroup);
+    if (!selectionHighlightGroup) return;
+    // 1) Resaltar TODAS las caras seleccionadas (azul Fusion + contorno cian)
+    for (const face of st.selectedFaces || []) {
+      if (!face.hlVerts || face.hlVerts.length < 9) continue;
+      const hlGeom = new THREE.BufferGeometry();
+      hlGeom.setAttribute("position", new THREE.Float32BufferAttribute(face.hlVerts, 3));
+      hlGeom.computeVertexNormals();
+      selectionHighlightGroup.add(
+        new THREE.Mesh(hlGeom, new THREE.MeshBasicMaterial({ color: 0x2563eb, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false }))
+      );
+      selectionHighlightGroup.add(
+        new THREE.LineSegments(new THREE.EdgesGeometry(hlGeom, 20), new THREE.LineBasicMaterial({ color: 0x38bdf8 }))
+      );
+    }
+    // 2) Resaltar TODAS las aristas seleccionadas (tubo brillante cian/ámbar visible en WebGL Windows!)
+    const upY = new THREE.Vector3(0, 1, 0);
+    for (const ed of st.selectedEdges || []) {
+      const a = ed.aWorld, b = ed.bWorld;
+      const dir = new THREE.Vector3().subVectors(b, a);
+      const len = dir.length();
+      if (len < 0.05) continue;
+      const cyl = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.45, 0.45, len, 8),
+        new THREE.MeshBasicMaterial({ color: 0x06b6d4 })
+      );
+      cyl.position.copy(a).add(b).multiplyScalar(0.5);
+      cyl.quaternion.setFromUnitVectors(upY, dir.clone().divideScalar(len));
+      selectionHighlightGroup.add(cyl);
+      for (const pt of [a, b]) {
+        const dot = new THREE.Mesh(new THREE.SphereGeometry(0.75, 8, 8), new THREE.MeshBasicMaterial({ color: 0xf59e0b }));
+        dot.position.copy(pt);
+        selectionHighlightGroup.add(dot);
+      }
+    }
   }
 
   function clearGroup(grp) {
@@ -698,7 +795,7 @@ export function createCadStudio({
     if (renderer) { renderer.dispose(); renderer = null; }
     controls = null; scene = null; camera = null;
     designGroup = null; originPlanesGroup = null; constructPlanesGroup = null;
-    extrudeArrowGroup = null; measureGroup = null; csgMesh = null;
+    extrudeArrowGroup = null; measureGroup = null; selectionHighlightGroup = null; csgMesh = null;
   }
 
   async function ensureTemplatesLoaded() {
@@ -852,7 +949,7 @@ export function createCadStudio({
           const gWall = new THREE.ExtrudeGeometry(wallShape || shape, { depth: Math.max(0.5, extH - floorT), bevelEnabled: false, curveSegments: 14 });
           gWall.translate(0, 0, -extH * 0.5 + floorT); geoms.push(orient(gWall));
         } else {
-          const useBev = chamfer > 0.15 && Math.abs(taperDeg) < 0.5 && mode === "extrude";
+          const useBev = chamfer > 0.15 && mode === "extrude";
           const depthUse = useBev ? Math.max(0.4, extH - chamfer * 2) : extH;
           const g = new THREE.ExtrudeGeometry(shape, { depth: depthUse, bevelEnabled: useBev, bevelThickness: chamfer, bevelSize: chamfer, bevelSegments: 1, curveSegments: 14 });
           g.translate(0, 0, -depthUse * 0.5);
@@ -1073,10 +1170,939 @@ export function createCadStudio({
   }
 
   // =========================================================================
+  // DIÁLOGO FLOTANTE DE OPERACIÓN EN VIVO ESTILO FUSION 360
+  // (Cada acción permite definir cuánto modificar con vista previa 3D en vivo)
+  // =========================================================================
+  function openOpDialog(cfg) {
+    if (st.opDialog) cancelOpDialog(true);
+    st.opDialog = cfg;
+    st.pickingSketchPlane = false;
+    st.inspectMode = null;
+    st.viewMode = "design";
+    if (cfg.onApply) cfg.onApply(cfg.params);
+    renderFeatureTreeAndInspector();
+    rebuildLive3DPrimitives();
+    updateSelectionBanner();
+    renderOpDialog(true);
+  }
+
+  function commitOpDialog(silent = false) {
+    const d = st.opDialog;
+    if (!d) return;
+    if (d.preSnap) {
+      st.undo3D.push(d.preSnap);
+      if (st.undo3D.length > 45) st.undo3D.shift();
+      st.redo3D.length = 0;
+    }
+    const msg = d.getDoneMsg ? d.getDoneMsg(d.params) : L("✅ Operación aplicada", "✅ Operation applied");
+    st.opDialog = null;
+    const el = hostEl?.querySelector("#f360-op-dialog");
+    if (el) { el.classList.add("hidden"); el.innerHTML = ""; }
+    renderFeatureTreeAndInspector();
+    rebuildLive3DPrimitives();
+    updateSelectionBanner();
+    if (!silent && msg) showToast(msg, 2600);
+  }
+
+  function cancelOpDialog(silent = false) {
+    const d = st.opDialog;
+    if (!d) return;
+    if (d.preSnap) {
+      st.features = d.preSnap.features;
+      st.constructionPlanes = d.preSnap.constructionPlanes || [];
+      st.selectedId = d.preSnap.selectedId;
+      st.rollbackIndex = d.preSnap.rollbackIndex ?? null;
+    }
+    st.opDialog = null;
+    st.selectedFace = null;
+    st.selectedProfile = null;
+    clearFaceHighlight();
+    const el = hostEl?.querySelector("#f360-op-dialog");
+    if (el) { el.classList.add("hidden"); el.innerHTML = ""; }
+    renderFeatureTreeAndInspector();
+    rebuildLive3DPrimitives();
+    updateSelectionBanner();
+    if (!silent) showToast(L("✕ Operación cancelada", "✕ Operation cancelled"), 1500);
+  }
+
+  function syncOpDialogFromArrow(feat) {
+    const d = st.opDialog;
+    if (!d || d.kind !== "extrude" || d.targetId !== feat.id) return;
+    d.params.dist = Number(feat.h) || 10;
+    d.params.op = feat.op || "join";
+    const el = hostEl?.querySelector("#f360-op-dialog");
+    if (!el) return;
+    const inp = el.querySelector('[data-op-field="dist"]');
+    const rng = el.querySelector('[data-op-range="dist"]');
+    if (inp && document.activeElement !== inp) inp.value = r1(d.params.dist);
+    if (rng) rng.value = Math.max(Number(rng.min) || 0, Math.min(Number(rng.max) || 150, d.params.dist));
+    el.querySelectorAll('[data-op-pill="op"]').forEach((b) => {
+      b.classList.toggle("active", b.dataset.opVal === d.params.op);
+    });
+  }
+
+  function renderOpDialog(autoFocus = false) {
+    const el = hostEl?.querySelector("#f360-op-dialog");
+    if (!el) return;
+    const d = st.opDialog;
+    if (!d) { el.classList.add("hidden"); el.innerHTML = ""; return; }
+
+    const fields = d.getFields(d.params);
+    el.classList.remove("hidden");
+    el.innerHTML = `
+      <div class="f360-opd-head">
+        <span class="f360-opd-title">${cadIcon(d.icon || "extrude", 17)} ${d.title}</span>
+        <button type="button" id="btn-op-x" class="f360-opd-x" title="${L("Cancelar (Esc)", "Cancel (Esc)")}">✕</button>
+      </div>
+      ${d.subtitle ? `<div class="f360-opd-sub">${d.subtitle}</div>` : ""}
+      <div class="f360-opd-body">
+        ${fields
+          .map((f) => {
+            if (f.type === "info") {
+              return `<div class="f360-opd-info">${f.text}</div>`;
+            }
+            if (f.type === "pills") {
+              const curV = String(d.params[f.key] ?? "");
+              return `<div class="f360-opd-row">
+                <label class="f360-opd-lbl">${f.label}</label>
+                <div class="f360-opd-pills">
+                  ${f.options
+                    .map(
+                      (o) => `<button type="button" class="f360-opd-pill ${curV === String(o.value) ? "active" : ""} ${o.cls || ""}" data-op-pill="${f.key}" data-op-val="${o.value}" data-op-rerender="${f.rerender ? "1" : ""}">${o.label}</button>`
+                    )
+                    .join("")}
+                </div>
+              </div>`;
+            }
+            if (f.type === "select") {
+              const curV = String(d.params[f.key] ?? "");
+              return `<div class="f360-opd-row">
+                <label class="f360-opd-lbl">${f.label}</label>
+                <select class="f360-opd-sel" data-op-field="${f.key}" data-op-kind="select" data-op-rerender="${f.rerender ? "1" : ""}">
+                  ${f.options.map((o) => `<option value="${o.value}" ${curV === String(o.value) ? "selected" : ""}>${o.label}</option>`).join("")}
+                </select>
+              </div>`;
+            }
+            if (f.type === "text") {
+              return `<div class="f360-opd-row">
+                <label class="f360-opd-lbl">${f.label}</label>
+                <input type="text" class="f360-opd-inp" maxlength="${f.maxLength || 18}" value="${d.params[f.key] ?? ""}" data-op-field="${f.key}" data-op-kind="text" />
+              </div>`;
+            }
+            // number + optional slider
+            const val = Number(d.params[f.key] ?? 0);
+            const mn = f.min ?? -200, mx = f.max ?? 250, stp = f.step ?? 1;
+            const sMin = f.sMin ?? mn, sMax = f.sMax ?? Math.min(mx, 120);
+            return `<div class="f360-opd-row">
+              <div class="f360-opd-num-top">
+                <label class="f360-opd-lbl">${f.label}</label>
+                <div class="f360-opd-num-wrap">
+                  <input type="number" class="f360-opd-num" value="${val}" min="${mn}" max="${mx}" step="${stp}" data-op-field="${f.key}" data-op-kind="number" />
+                  ${f.unit ? `<span class="f360-opd-unit">${f.unit}</span>` : ""}
+                </div>
+              </div>
+              ${
+                f.slider !== false
+                  ? `<input type="range" class="f360-opd-range" min="${sMin}" max="${sMax}" step="${stp}" value="${Math.max(sMin, Math.min(sMax, val))}" data-op-range="${f.key}" />`
+                  : ""
+              }
+            </div>`;
+          })
+          .join("")}
+      </div>
+      <div class="f360-opd-foot">
+        <button type="button" id="btn-op-cancel" class="f360-opd-btn-cancel">${L("Cancelar", "Cancel")}</button>
+        <button type="button" id="btn-op-ok" class="f360-opd-btn-ok">✓ ${d.confirmLabel || L("Aceptar", "OK")}</button>
+      </div>
+    `;
+
+    const applyLive = () => {
+      if (d.onApply) d.onApply(d.params);
+      renderFeatureTreeAndInspector();
+      rebuildLive3DPrimitives();
+    };
+
+    el.querySelector("#btn-op-x").addEventListener("click", () => cancelOpDialog());
+    el.querySelector("#btn-op-cancel").addEventListener("click", () => cancelOpDialog());
+    el.querySelector("#btn-op-ok").addEventListener("click", () => commitOpDialog());
+
+    el.querySelectorAll("[data-op-field]").forEach((inp) => {
+      const k = inp.dataset.opField;
+      const kind = inp.dataset.opKind;
+      const rerender = inp.dataset.opRerender === "1";
+      const onVal = () => {
+        if (kind === "number") {
+          const v = Number(inp.value);
+          if (!Number.isFinite(v)) return;
+          d.params[k] = v;
+          const rng = el.querySelector(`[data-op-range="${k}"]`);
+          if (rng) rng.value = Math.max(Number(rng.min), Math.min(Number(rng.max), v));
+        } else {
+          d.params[k] = inp.value;
+        }
+        applyLive();
+        if (rerender) renderOpDialog(false);
+      };
+      inp.addEventListener(kind === "select" ? "change" : "input", onVal);
+      inp.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") { ev.preventDefault(); commitOpDialog(); }
+        else if (ev.key === "Escape") { ev.preventDefault(); cancelOpDialog(); }
+      });
+    });
+
+    el.querySelectorAll("[data-op-range]").forEach((rng) => {
+      const k = rng.dataset.opRange;
+      rng.addEventListener("input", () => {
+        const v = Number(rng.value);
+        d.params[k] = v;
+        const num = el.querySelector(`[data-op-field="${k}"]`);
+        if (num) num.value = v;
+        applyLive();
+      });
+    });
+
+    el.querySelectorAll("[data-op-pill]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const k = btn.dataset.opPill;
+        d.params[k] = btn.dataset.opVal;
+        applyLive();
+        if (btn.dataset.opRerender === "1") {
+          renderOpDialog(false);
+        } else {
+          el.querySelectorAll(`[data-op-pill="${k}"]`).forEach((b2) => b2.classList.toggle("active", b2 === btn));
+        }
+      });
+    });
+
+    if (autoFocus) {
+      const firstNum = el.querySelector('input[type="number"], input[type="text"]');
+      if (firstNum) { firstNum.focus(); firstNum.select(); }
+    }
+  }
+
+  // ---- 1) Diálogo EXTRUIR (Distancia / Hasta Objeto / Todo + Dirección + Taper + Chaflán + Sync Flecha 3D) ----
+  function openExtrudeDialog(feat, preSnap, faceCtx = null) {
+    const plane = feat.type === "sketch_feature" ? String(feat.plane || "XY").toUpperCase() : "XY";
+    const basePos = { x: Number(feat.x) || 0, y: Number(feat.y) || 0, z: Number(feat.z) || 0 };
+    const initDist = Math.max(0.5, Number(feat.h) || 10);
+    const otherBodies = () =>
+      st.features.filter(
+        (x) => x.id !== feat.id && !(x.type === "sketch_feature" && String(x.mode_3d || "").toLowerCase() === "sketch_only")
+      );
+    openOpDialog({
+      kind: "extrude",
+      icon: feat.op === "cut" ? "cut_tile" : "extrude",
+      title: L("EXTRUIR (EXTRUDE)", "EXTRUDE"),
+      subtitle: feat.name || L("Extrusión 3D", "3D Extrude"),
+      preSnap,
+      targetId: feat.id,
+      params: {
+        op: feat.op || "join",
+        extent_type: feat.extent_type || "distance",
+        extent_target_id: feat.extent_target_id || (otherBodies()[0]?.id || ""),
+        dist: initDist,
+        dir: feat.symmetric ? "sym" : "normal",
+        taper_deg: Number(feat.taper_deg) || 0,
+        chamfer_mm: Number(feat.chamfer_mm) || 0,
+      },
+      getFields: (p) => {
+        const list = [
+          {
+            type: "pills", key: "op", label: L("Operación", "Operation"),
+            options: [
+              { value: "join", label: `➕ ${L("Unir", "Join")}` },
+              { value: "cut", label: `➖ ${L("Cortar", "Cut")}`, cls: "is-cut" },
+              { value: "intersect", label: `✖️ ${L("Inter.", "Int.")}` },
+            ],
+          },
+          {
+            type: "select", key: "extent_type", label: L("Tipo de Extensión", "Extent Type"), rerender: true,
+            options: [
+              { value: "distance", label: L("Distancia (mm)", "Distance (mm)") },
+              { value: "to_object", label: L("Hasta Objeto", "To Object") },
+              { value: "all", label: L("Todo (Pasante)", "All (Through)") },
+            ],
+          },
+        ];
+        if (p.extent_type === "to_object") {
+          list.push({
+            type: "select", key: "extent_target_id", label: L("Objeto Destino", "Target Body"),
+            options: [
+              { value: "", label: L("Elegir cuerpo...", "Pick body...") },
+              ...otherBodies().map((o) => ({ value: o.id, label: o.name || o.type })),
+            ],
+          });
+        } else if (p.extent_type === "all") {
+          list.push({ type: "info", text: `↕️ ${L("Pasante completo calculado:", "Auto through distance:")} ${r1(feat.h)} mm` });
+        } else {
+          list.push({
+            type: "number", key: "dist", label: L("Distancia", "Distance"), unit: "mm",
+            min: 0.5, max: 220, sMin: 1, sMax: 80, step: 0.5, slider: true,
+          });
+          list.push({
+            type: "pills", key: "dir", label: L("Dirección", "Direction"),
+            options: [
+              { value: "normal", label: `⬆ ${L("Normal", "1 Side")}` },
+              { value: "flip", label: `⬇ ${L("Invertir", "Flip")}` },
+              { value: "sym", label: `⇳ ${L("Simétrico", "Symm.")}` },
+            ],
+          });
+        }
+        if (feat.type === "sketch_feature") {
+          list.push({ type: "number", key: "taper_deg", label: L("Ángulo Taper", "Taper Angle"), unit: "°", min: -35, max: 35, sMin: -25, sMax: 25, step: 1, slider: true });
+          list.push({ type: "number", key: "chamfer_mm", label: L("Chaflán / Bisel", "Chamfer"), unit: "mm", min: 0, max: 12, sMin: 0, sMax: 6, step: 0.2, slider: false });
+        }
+        return list;
+      },
+      onApply: (p) => {
+        feat.op = p.op || "join";
+        feat.extent_type = p.extent_type || "distance";
+        feat.extent_target_id = p.extent_target_id || "";
+        feat.symmetric = p.dir === "sym";
+        if (feat.type === "sketch_feature") {
+          feat.mode_3d = "extrude";
+          feat.taper_deg = Number(p.taper_deg) || 0;
+          feat.chamfer_mm = Math.max(0, Number(p.chamfer_mm) || 0);
+        }
+        if (p.extent_type === "distance") {
+          const dist = Math.max(0.5, r1(p.dist || 10));
+          feat.h = dist;
+          const flipSign = p.dir === "flip" ? -1 : 1;
+          if (faceCtx) {
+            const cutSign = p.op === "cut" ? -1 : 1;
+            if (plane === "XY") {
+              const dirZ = cutSign * flipSign * (faceCtx.normalCad.z >= 0 ? 1 : -1);
+              feat.z = p.dir === "sym" ? r1(faceCtx.centerCad.z - dist * 0.5) : dirZ > 0 ? r1(faceCtx.centerCad.z - 0.15) : r1(faceCtx.centerCad.z - dist + 0.15);
+            } else if (plane === "XZ") {
+              const dirY = cutSign * flipSign * (faceCtx.normalCad.y >= 0 ? 1 : -1);
+              feat.y = p.dir === "sym" ? r1(faceCtx.centerCad.y) : r1(faceCtx.centerCad.y + dirY * (dist * 0.5 - 0.15));
+            } else {
+              const dirX = cutSign * flipSign * (faceCtx.normalCad.x >= 0 ? 1 : -1);
+              feat.x = p.dir === "sym" ? r1(faceCtx.centerCad.x) : r1(faceCtx.centerCad.x + dirX * (dist * 0.5 - 0.15));
+            }
+          } else {
+            if (plane === "XY") {
+              const cutSign = p.op === "cut" ? -1 : 1;
+              const dirZ = cutSign * flipSign;
+              feat.z = p.dir === "sym" ? r1(basePos.z - dist * 0.5) : dirZ > 0 ? basePos.z : r1(basePos.z - dist);
+            } else if (plane === "XZ") {
+              feat.y = p.dir === "sym" ? basePos.y : r1(basePos.y + (flipSign < 0 ? -dist * 0.5 : 0));
+            } else {
+              feat.x = p.dir === "sym" ? basePos.x : r1(basePos.x + (flipSign < 0 ? -dist * 0.5 : 0));
+            }
+          }
+        } else {
+          applyExtrudeExtent(feat);
+        }
+      },
+      getDoneMsg: (p) => L(`✅ Extrusión aplicada (${r1(feat.h)} mm · ${p.op === "cut" ? "Cortar" : p.op === "intersect" ? "Inter." : "Unir"})`, `✅ Extrude applied (${r1(feat.h)} mm)`),
+    });
+  }
+
+  // ---- 2) Diálogo EMPALME / FILLET (F) (con radio exacto en mm y vista previa 3D en vivo!) ----
+  function openFilletDialog(feat, preSnap) {
+    if (!feat) return;
+    const hasRectEnts = feat.type === "sketch_feature" && (feat.entities || []).some((e) => e.kind === "rect");
+    const initCornerR = hasRectEnts ? Number((feat.entities || []).find((e) => e.kind === "rect")?.fillet || 0) : 0;
+    const initPrimary = feat.type === "box"
+      ? (Number(feat.fillet) > 0 ? Number(feat.fillet) : 3)
+      : feat.type === "sketch_feature"
+      ? (Number(feat.chamfer_mm) > 0 ? Number(feat.chamfer_mm) : 1.2)
+      : (Number(feat.smooth) > 0 ? Number(feat.smooth) : 1.5);
+    openOpDialog({
+      kind: "fillet",
+      icon: "fillet_3d",
+      title: L("EMPALME / FILLET (F)", "FILLET / CHAMFER (F)"),
+      subtitle: feat.name || feat.type,
+      preSnap,
+      targetId: feat.id,
+      params: {
+        radius: initPrimary,
+        corner_r: initCornerR,
+        smooth: Number(feat.smooth) || 0,
+      },
+      getFields: () => {
+        if (feat.type === "box") {
+          return [
+            { type: "number", key: "radius", label: L("Radio Fillet Esquinas", "Corner Fillet Radius"), unit: "mm", min: 0, max: 40, sMin: 0, sMax: 20, step: 0.5, slider: true },
+            { type: "number", key: "smooth", label: L("Suavizado 3D (CSG)", "3D CSG Fillet Blend"), unit: "mm", min: 0, max: 8, sMin: 0, sMax: 6, step: 0.5, slider: true },
+          ];
+        }
+        if (feat.type === "sketch_feature") {
+          const out = [
+            { type: "number", key: "radius", label: L("Fillet / Chaflán Bordes", "Edge Bevel / Fillet"), unit: "mm", min: 0, max: 12, sMin: 0, sMax: 6, step: 0.2, slider: true },
+          ];
+          if (hasRectEnts) {
+            out.push({ type: "number", key: "corner_r", label: L("Radio Esquinas Perfil", "Profile Corner Radius"), unit: "mm", min: 0, max: 25, sMin: 0, sMax: 18, step: 0.5, slider: true });
+          }
+          out.push({ type: "number", key: "smooth", label: L("Suavizado 3D (CSG)", "3D CSG Blend"), unit: "mm", min: 0, max: 6, sMin: 0, sMax: 5, step: 0.5, slider: true });
+          return out;
+        }
+        return [
+          { type: "number", key: "radius", label: L("Radio Fillet / Suavizado", "Fillet / Blend Radius"), unit: "mm", min: 0, max: 8, sMin: 0, sMax: 6, step: 0.5, slider: true },
+        ];
+      },
+      onApply: (p) => {
+        const rv = Math.max(0, Number(p.radius) || 0);
+        if (feat.type === "box") {
+          feat.fillet = rv;
+          feat.smooth = Math.max(0, Number(p.smooth) || 0);
+        } else if (feat.type === "sketch_feature") {
+          feat.chamfer_mm = rv;
+          feat.smooth = Math.max(0, Number(p.smooth) || 0);
+          if (hasRectEnts) {
+            for (const e of feat.entities || []) {
+              if (e.kind === "rect") e.fillet = Math.max(0, Number(p.corner_r) || 0);
+            }
+          }
+        } else {
+          feat.smooth = rv;
+        }
+      },
+      getDoneMsg: (p) => L(`✅ Empalme (Fillet) aplicado: ${r1(p.radius)} mm`, `✅ Fillet applied: ${r1(p.radius)} mm`),
+    });
+  }
+
+  // ---- 2B) Diálogo FILLET MÚLTIPLE (para múltiples caras/aristas seleccionadas con Ctrl+Clic!) ----
+  function openMultiFilletDialog(featureIds, preSnap) {
+    const uniq = Array.from(new Set(featureIds)).map((id) => st.features.find((x) => x.id === id)).filter(Boolean);
+    if (!uniq.length) return;
+    if (uniq.length === 1) { openFilletDialog(uniq[0], preSnap); return; }
+    const initR = 1.5;
+    openOpDialog({
+      kind: "fillet",
+      icon: "fillet_3d",
+      title: L(`EMPALME / FILLET (${uniq.length} cuerpos)`, `FILLET (${uniq.length} bodies)`),
+      subtitle: uniq.map((f) => f.name || f.type).join(" + ").slice(0, 48),
+      preSnap,
+      targetId: uniq[0].id,
+      params: { radius: initR, smooth: 0 },
+      getFields: () => [
+        { type: "number", key: "radius", label: L("Radio Fillet / Chaflán", "Fillet / Bevel Radius"), unit: "mm", min: 0, max: 16, sMin: 0, sMax: 10, step: 0.2, slider: true },
+        { type: "number", key: "smooth", label: L("Suavizado 3D (CSG)", "3D CSG Blend"), unit: "mm", min: 0, max: 8, sMin: 0, sMax: 6, step: 0.5, slider: true },
+      ],
+      onApply: (p) => {
+        const rv = Math.max(0, Number(p.radius) || 0);
+        const sm = Math.max(0, Number(p.smooth) || 0);
+        for (const f of uniq) {
+          if (f.type === "box") { f.fillet = rv; f.smooth = sm; }
+          else if (f.type === "sketch_feature") { f.chamfer_mm = rv; f.smooth = sm; }
+          else { f.smooth = Math.max(rv, sm); }
+        }
+      },
+      getDoneMsg: (p) => L(`✅ Fillet aplicado a ${uniq.length} cuerpos (${r1(p.radius)} mm)`, `✅ Fillet applied to ${uniq.length} bodies (${r1(p.radius)} mm)`),
+    });
+  }
+
+  // ---- 3) Diálogo VACIADO / SHELL (Grosor pared + piso + altura en mm) ----
+  function openShellDialog(feat, preSnap, boxCtx = null) {
+    openOpDialog({
+      kind: "shell",
+      icon: "shell",
+      title: L("VACIADO / CARCASA (SHELL)", "SHELL"),
+      subtitle: feat.name || L("Carcasa hueca", "Hollow shell"),
+      preSnap,
+      targetId: feat.id,
+      params: {
+        wall_mm: Number(feat.wall_mm) || 2.6,
+        floor_mm: Number(feat.floor_mm) || 2.4,
+        h: Number(feat.h) || 20,
+      },
+      getFields: () => {
+        const out = [
+          { type: "number", key: "wall_mm", label: L("Grosor de Pared", "Wall Thickness"), unit: "mm", min: 0.8, max: 15, sMin: 1, sMax: 10, step: 0.2, slider: true },
+          { type: "number", key: "floor_mm", label: L("Grosor de Piso", "Floor Thickness"), unit: "mm", min: 0.8, max: 25, sMin: 1, sMax: 12, step: 0.2, slider: true },
+        ];
+        if (!boxCtx) {
+          out.push({ type: "number", key: "h", label: L("Altura Total", "Total Height"), unit: "mm", min: 2, max: 220, sMin: 4, sMax: 80, step: 1, slider: true });
+        }
+        return out;
+      },
+      onApply: (p) => {
+        const wall = Math.max(0.8, Number(p.wall_mm) || 2.6);
+        const floor = Math.max(0.8, Number(p.floor_mm) || 2.4);
+        if (boxCtx) {
+          feat.w = Math.max(2, r1((Number(boxCtx.w) || 20) - wall * 2));
+          feat.d = Math.max(2, r1((Number(boxCtx.d) || 20) - wall * 2));
+          feat.h = Math.max(2, Number(boxCtx.h) || 12);
+          feat.fillet = Math.max(0, r1((Number(boxCtx.fillet) || 0) - wall * 0.4));
+          feat.z = r1((Number(boxCtx.z) || 0) + floor);
+        } else {
+          feat.mode_3d = "shell";
+          feat.wall_mm = wall;
+          feat.floor_mm = floor;
+          feat.h = Math.max(2, Number(p.h) || 20);
+        }
+      },
+      getDoneMsg: (p) => L(`✅ Vaciado (Shell) aplicado: pared ${r1(p.wall_mm)} mm · piso ${r1(p.floor_mm)} mm`, `✅ Shell applied: wall ${r1(p.wall_mm)} mm`),
+    });
+  }
+
+  // ---- 4) Diálogo REVOLUCIÓN (Ángulo° + Offset + Operación) ----
+  function openRevolveDialog(feat, preSnap) {
+    openOpDialog({
+      kind: "revolve",
+      icon: "revolve",
+      title: L("REVOLUCIÓN (REVOLVE)", "REVOLVE"),
+      subtitle: feat.name || "Revolve",
+      preSnap,
+      targetId: feat.id,
+      params: {
+        op: feat.op || "join",
+        revolve_deg: Number(feat.revolve_deg) || 360,
+        offset_mm: Number(feat.offset_mm) || 0,
+      },
+      getFields: () => [
+        {
+          type: "pills", key: "op", label: L("Operación", "Operation"),
+          options: [
+            { value: "join", label: `➕ ${L("Unir", "Join")}` },
+            { value: "cut", label: `➖ ${L("Cortar", "Cut")}`, cls: "is-cut" },
+          ],
+        },
+        { type: "number", key: "revolve_deg", label: L("Ángulo de Giro", "Revolve Angle"), unit: "°", min: 15, max: 360, sMin: 15, sMax: 360, step: 5, slider: true },
+        { type: "number", key: "offset_mm", label: L("Desfase Perfil", "Profile Offset"), unit: "mm", min: -10, max: 20, sMin: -6, sMax: 12, step: 0.5, slider: true },
+      ],
+      onApply: (p) => {
+        feat.mode_3d = "revolve";
+        feat.op = p.op || "join";
+        feat.revolve_deg = Math.max(15, Math.min(360, Number(p.revolve_deg) || 360));
+        feat.offset_mm = Number(p.offset_mm) || 0;
+      },
+      getDoneMsg: (p) => L(`✅ Revolución aplicada (${p.revolve_deg}°)`, `✅ Revolve applied (${p.revolve_deg}°)`),
+    });
+  }
+
+  // ---- 5) Diálogo LOFT (Altura + Escala Tapa + Offset) ----
+  function openLoftDialog(feat, preSnap) {
+    openOpDialog({
+      kind: "loft",
+      icon: "loft",
+      title: L("TRANSICIÓN (LOFT)", "LOFT"),
+      subtitle: feat.name || "Loft",
+      preSnap,
+      targetId: feat.id,
+      params: {
+        op: feat.op || "join",
+        h: Number(feat.h) || 24,
+        top_scale: Number(feat.top_scale) || 0.65,
+        offset_mm: Number(feat.offset_mm) || 0,
+      },
+      getFields: () => [
+        {
+          type: "pills", key: "op", label: L("Operación", "Operation"),
+          options: [
+            { value: "join", label: `➕ ${L("Unir", "Join")}` },
+            { value: "cut", label: `➖ ${L("Cortar", "Cut")}`, cls: "is-cut" },
+          ],
+        },
+        { type: "number", key: "h", label: L("Altura", "Height"), unit: "mm", min: 2, max: 220, sMin: 4, sMax: 90, step: 1, slider: true },
+        { type: "number", key: "top_scale", label: L("Escala Tapa", "Top Scale"), unit: "×", min: 0.2, max: 2.2, sMin: 0.2, sMax: 2.0, step: 0.05, slider: true },
+        { type: "number", key: "offset_mm", label: L("Desfase Base", "Base Offset"), unit: "mm", min: -10, max: 20, sMin: -6, sMax: 12, step: 0.5, slider: false },
+      ],
+      onApply: (p) => {
+        feat.mode_3d = "loft";
+        feat.op = p.op || "join";
+        feat.h = Math.max(2, Number(p.h) || 24);
+        feat.top_scale = Math.max(0.2, Math.min(2.2, Number(p.top_scale) || 0.65));
+        feat.offset_mm = Number(p.offset_mm) || 0;
+      },
+      getDoneMsg: (p) => L(`✅ Loft aplicado (H=${r1(p.h)} mm · Tapa ×${p.top_scale})`, `✅ Loft applied (H=${r1(p.h)} mm)`),
+    });
+  }
+
+  // ---- 6) Diálogo BARRENO / TORNILLO (H) ----
+  function openHoleDialog(feat, preSnap, faceCtx = null) {
+    openOpDialog({
+      kind: "hole",
+      icon: "hole",
+      title: L("BARRENO / TORNILLO (H)", "HOLE (H)"),
+      subtitle: faceCtx ? faceCtx.label : (feat.name || L("Barreno Métrico", "Metric Hole")),
+      preSnap,
+      targetId: feat.id,
+      params: {
+        metric: feat.metric || "M4",
+        head_type: feat.head_type || "through",
+        h: Number(feat.h) || 16,
+        x: r1(feat.x || 0),
+        y: r1(feat.y || 0),
+      },
+      getFields: () => [
+        {
+          type: "select", key: "metric", label: L("Métrica Tornillo", "Metric Screw"),
+          options: ["M2", "M2.5", "M3", "M4", "M5", "M6", "M8"].map((m) => ({ value: m, label: m })),
+        },
+        {
+          type: "select", key: "head_type", label: L("Tipo de Cabeza", "Head Type"),
+          options: [
+            { value: "through", label: L("Pasante", "Through") },
+            { value: "countersink", label: L("Avellanado", "Countersink") },
+            { value: "counterbore", label: L("Caja Cilíndrica", "Counterbore") },
+            { value: "hex_nut", label: L("Tuerca Hex", "Hex Nut") },
+          ],
+        },
+        { type: "number", key: "h", label: L("Profundidad", "Depth"), unit: "mm", min: 2, max: 180, sMin: 2, sMax: 60, step: 1, slider: true },
+        { type: "number", key: "x", label: "Pos X", unit: "mm", min: -120, max: 120, step: 1, slider: false },
+        { type: "number", key: "y", label: "Pos Y", unit: "mm", min: -120, max: 120, step: 1, slider: false },
+      ],
+      onApply: (p) => {
+        feat.metric = p.metric || "M4";
+        feat.head_type = p.head_type || "through";
+        feat.h = Math.max(2, Number(p.h) || 16);
+        feat.x = Number(p.x) || 0;
+        feat.y = Number(p.y) || 0;
+        feat.name = L(`Barreno ${feat.metric}`, `${feat.metric} Hole`);
+        if (faceCtx && faceCtx.plane === "XY") {
+          feat.z = faceCtx.normalCad.z >= 0 ? r1(faceCtx.centerCad.z - feat.h + 2) : r1(faceCtx.centerCad.z - 2);
+        }
+      },
+      getDoneMsg: (p) => L(`✅ Barreno ${p.metric} aplicado (${r1(p.h)} mm)`, `✅ ${p.metric} Hole applied (${r1(p.h)} mm)`),
+    });
+  }
+
+  // ---- 7) Diálogo PLANO DE CONSTRUCCIÓN (Plano de Desfase / Plano Medio) ----
+  function openConstructPlaneDialog(cp, preSnap, isMid = false) {
+    openOpDialog({
+      kind: isMid ? "midplane" : "offset_plane",
+      icon: isMid ? "midplane" : "offset_plane",
+      title: isMid ? L("PLANO MEDIO", "MIDPLANE") : L("PLANO DE DESFASE", "OFFSET PLANE"),
+      subtitle: L("Clic en el plano naranja después para bocetar", "Click the orange plane afterwards to sketch"),
+      preSnap,
+      targetPlaneId: cp.id,
+      params: {
+        basePlane: cp.basePlane || "XY",
+        offset: r1(cp.offset || 0),
+      },
+      getFields: () => [
+        {
+          type: "pills", key: "basePlane", label: L("Plano Base", "Base Plane"),
+          options: [
+            { value: "XY", label: "XY" },
+            { value: "XZ", label: "XZ" },
+            { value: "YZ", label: "YZ" },
+          ],
+        },
+        { type: "number", key: "offset", label: L("Distancia / Desfase", "Offset Distance"), unit: "mm", min: -150, max: 180, sMin: -60, sMax: 80, step: 1, slider: true },
+      ],
+      onApply: (p) => {
+        cp.basePlane = p.basePlane || "XY";
+        cp.offset = r1(p.offset || 0);
+        const sign = cp.offset >= 0 ? `+${cp.offset}` : `${cp.offset}`;
+        cp.name = isMid
+          ? L(`Plano Medio ${cp.basePlane} (${cp.offset}mm)`, `Midplane ${cp.basePlane} (${cp.offset}mm)`)
+          : L(`Plano ${cp.basePlane} ${sign}mm`, `${cp.basePlane} Plane ${sign}mm`);
+        st.foldersOpen.construct = true;
+      },
+      getDoneMsg: (p) => L(`✅ ${cp.name} creado`, `✅ ${cp.name} created`),
+    });
+  }
+
+  // ---- 8) Diálogo COMBINAR (Unir / Cortar / Intersección + Fillet de unión) ----
+  function openCombineDialog(feat, preSnap) {
+    openOpDialog({
+      kind: "combine",
+      icon: "combine",
+      title: L("COMBINAR (COMBINE)", "COMBINE"),
+      subtitle: feat.name || feat.type,
+      preSnap,
+      targetId: feat.id,
+      params: {
+        op: feat.op || "join",
+        smooth: Number(feat.smooth) || 0,
+      },
+      getFields: () => [
+        {
+          type: "pills", key: "op", label: L("Operación Booleana", "Boolean Operation"),
+          options: [
+            { value: "join", label: `➕ ${L("Unir", "Join")}` },
+            { value: "cut", label: `➖ ${L("Cortar", "Cut")}`, cls: "is-cut" },
+            { value: "intersect", label: `✖️ ${L("Inter.", "Int.")}` },
+          ],
+        },
+        { type: "number", key: "smooth", label: L("Suavizado de Unión", "Blend / Smooth"), unit: "mm", min: 0, max: 8, sMin: 0, sMax: 6, step: 0.5, slider: true },
+      ],
+      onApply: (p) => {
+        feat.op = p.op || "join";
+        feat.smooth = Math.max(0, Number(p.smooth) || 0);
+      },
+      getDoneMsg: (p) => L(`✅ Combinar aplicado (${p.op})`, `✅ Combine applied (${p.op})`),
+    });
+  }
+
+  // ---- 9) Diálogo PATRÓN 3D (Circular o Cuadrícula con vista previa en vivo!) ----
+  function openPatternDialog(srcFeat, preSnap) {
+    const baseFeatures = deepClone(st.features);
+    openOpDialog({
+      kind: "pattern",
+      icon: "pattern_circ",
+      title: L("PATRÓN 3D (PATTERN)", "3D PATTERN"),
+      subtitle: srcFeat.name || srcFeat.type,
+      preSnap,
+      targetId: srcFeat.id,
+      params: {
+        mode: "circular",
+        count: 4,
+        total_deg: 360,
+        radius_off: 0,
+        cols: 2,
+        rows: 2,
+        step_x: 24,
+        step_y: 24,
+      },
+      getFields: (p) => {
+        const out = [
+          {
+            type: "pills", key: "mode", label: L("Tipo de Patrón", "Pattern Type"), rerender: true,
+            options: [
+              { value: "circular", label: `🔁 ${L("Circular", "Circular")}` },
+              { value: "rect", label: `▦ ${L("Cuadrícula", "Rectangular")}` },
+            ],
+          },
+        ];
+        if (p.mode === "circular") {
+          out.push({ type: "number", key: "count", label: L("Cantidad Copias", "Count"), unit: "×", min: 2, max: 12, sMin: 2, sMax: 12, step: 1, slider: true });
+          out.push({ type: "number", key: "total_deg", label: L("Ángulo Total", "Total Angle"), unit: "°", min: 30, max: 360, sMin: 45, sMax: 360, step: 15, slider: true });
+          out.push({ type: "number", key: "radius_off", label: L("Radio Extra", "Extra Radius"), unit: "mm", min: 0, max: 80, sMin: 0, sMax: 50, step: 1, slider: true });
+        } else {
+          out.push({ type: "number", key: "cols", label: L("Columnas X", "X Columns"), unit: "×", min: 1, max: 6, sMin: 1, sMax: 6, step: 1, slider: true });
+          out.push({ type: "number", key: "rows", label: L("Filas Y", "Y Rows"), unit: "×", min: 1, max: 6, sMin: 1, sMax: 6, step: 1, slider: true });
+          out.push({ type: "number", key: "step_x", label: L("Paso X", "X Spacing"), unit: "mm", min: 4, max: 120, sMin: 6, sMax: 60, step: 1, slider: true });
+          out.push({ type: "number", key: "step_y", label: L("Paso Y", "Y Spacing"), unit: "mm", min: 4, max: 120, sMin: 6, sMax: 60, step: 1, slider: true });
+        }
+        return out;
+      },
+      onApply: (p) => {
+        st.features = deepClone(baseFeatures);
+        const orig = st.features.find((x) => x.id === srcFeat.id);
+        if (!orig) return;
+        if (p.mode === "circular") {
+          const n = Math.max(2, Math.min(12, Math.round(Number(p.count) || 4)));
+          const tot = Math.max(30, Math.min(360, Number(p.total_deg) || 360));
+          const rOff = Number(p.radius_off) || 0;
+          const x0 = (Number(orig.x) || 0) + rOff, y0 = Number(orig.y) || 0;
+          const stepDeg = tot >= 359 ? 360 / n : tot / Math.max(1, n - 1);
+          for (let k = 1; k < n; k++) {
+            const deg = stepDeg * k, rad = (deg * Math.PI) / 180;
+            const cp = deepClone(orig);
+            cp.id = uid(); cp.name = `${orig.name || orig.type} (${k + 1}/${n})`;
+            cp.x = r1(x0 * Math.cos(rad) - y0 * Math.sin(rad));
+            cp.y = r1(x0 * Math.sin(rad) + y0 * Math.cos(rad));
+            cp.rz = r1(((Number(orig.rz) || 0) + deg) % 360);
+            st.features.push(cp);
+          }
+        } else {
+          const cols = Math.max(1, Math.min(6, Math.round(Number(p.cols) || 2)));
+          const rows = Math.max(1, Math.min(6, Math.round(Number(p.rows) || 2)));
+          const sx = Math.max(2, Number(p.step_x) || 24), sy = Math.max(2, Number(p.step_y) || 24);
+          let idx = 1;
+          for (let ix = 0; ix < cols; ix++) {
+            for (let iy = 0; iy < rows; iy++) {
+              if (ix === 0 && iy === 0) continue;
+              idx++;
+              const cp = deepClone(orig);
+              cp.id = uid(); cp.name = `${orig.name || orig.type} [G${idx}]`;
+              cp.x = r1((Number(orig.x) || 0) + ix * sx);
+              cp.y = r1((Number(orig.y) || 0) + iy * sy);
+              st.features.push(cp);
+            }
+          }
+        }
+      },
+      getDoneMsg: (p) => p.mode === "circular"
+        ? L(`✅ Patrón Circular ×${Math.round(p.count)} creado`, `✅ ${Math.round(p.count)}× Circular Pattern created`)
+        : L(`✅ Patrón ${Math.round(p.cols)}×${Math.round(p.rows)} creado`, `✅ ${Math.round(p.cols)}×${Math.round(p.rows)} Pattern created`),
+    });
+  }
+
+  // ---- 10) Diálogo SIMETRÍA 3D (MIRROR) ----
+  function openMirrorDialog(srcFeat, preSnap) {
+    const mirrorCopy = deepClone(srcFeat);
+    mirrorCopy.id = uid();
+    mirrorCopy.name = `${srcFeat.name || srcFeat.type} (Mirror)`;
+    insertFeatureAtTimeline(mirrorCopy, false);
+    openOpDialog({
+      kind: "mirror",
+      icon: "mirror_3d",
+      title: L("SIMETRÍA 3D (MIRROR)", "3D MIRROR"),
+      subtitle: srcFeat.name || srcFeat.type,
+      preSnap,
+      targetId: mirrorCopy.id,
+      params: { axis: "X", plane_pos: 0 },
+      getFields: () => [
+        {
+          type: "pills", key: "axis", label: L("Plano Espejo", "Mirror Axis"),
+          options: [
+            { value: "X", label: L("Espejo X (YZ)", "Mirror X") },
+            { value: "Y", label: L("Espejo Y (XZ)", "Mirror Y") },
+            { value: "Z", label: L("Espejo Z (XY)", "Mirror Z") },
+          ],
+        },
+        { type: "number", key: "plane_pos", label: L("Posición Plano", "Plane Offset"), unit: "mm", min: -100, max: 100, sMin: -50, sMax: 50, step: 1, slider: true },
+      ],
+      onApply: (p) => {
+        const pos = Number(p.plane_pos) || 0;
+        mirrorCopy.x = Number(srcFeat.x) || 0;
+        mirrorCopy.y = Number(srcFeat.y) || 0;
+        mirrorCopy.z = Number(srcFeat.z) || 0;
+        if (p.axis === "X") { mirrorCopy.x = r1(2 * pos - mirrorCopy.x); mirrorCopy.name = `${srcFeat.name || srcFeat.type} (MirX)`; }
+        else if (p.axis === "Y") { mirrorCopy.y = r1(2 * pos - mirrorCopy.y); mirrorCopy.name = `${srcFeat.name || srcFeat.type} (MirY)`; }
+        else { mirrorCopy.z = r1(2 * pos - mirrorCopy.z); mirrorCopy.name = `${srcFeat.name || srcFeat.type} (MirZ)`; }
+      },
+      getDoneMsg: (p) => L(`✅ Simetría 3D (${p.axis}) aplicada`, `✅ 3D Mirror (${p.axis}) applied`),
+    });
+  }
+
+  // ---- 11) Diálogo TEXTO 3D ----
+  function openTextDialog(feat, preSnap) {
+    openOpDialog({
+      kind: "text",
+      icon: "primitives",
+      title: L("TEXTO 3D", "3D TEXT"),
+      subtitle: L("Relieve o grabado exacto en mm", "Exact emboss or engrave in mm"),
+      preSnap,
+      targetId: feat.id,
+      params: {
+        text: feat.text || "PRO",
+        op: feat.op || "join",
+        w: Number(feat.w) || 36,
+        d: Number(feat.d) || 12,
+        h: Number(feat.h) || 1.8,
+      },
+      getFields: () => [
+        { type: "text", key: "text", label: L("Texto", "Text"), maxLength: 16 },
+        {
+          type: "pills", key: "op", label: L("Modo", "Mode"),
+          options: [
+            { value: "join", label: `➕ ${L("Relieve", "Emboss")}` },
+            { value: "cut", label: `➖ ${L("Grabado", "Engrave")}`, cls: "is-cut" },
+          ],
+        },
+        { type: "number", key: "w", label: L("Ancho", "Width"), unit: "mm", min: 8, max: 180, sMin: 10, sMax: 90, step: 1, slider: true },
+        { type: "number", key: "d", label: L("Alto Letra", "Font Height"), unit: "mm", min: 5, max: 60, sMin: 6, sMax: 30, step: 1, slider: true },
+        { type: "number", key: "h", label: L("Relieve / Prof.", "Depth"), unit: "mm", min: 0.6, max: 15, sMin: 0.6, sMax: 6, step: 0.2, slider: true },
+      ],
+      onApply: (p) => {
+        feat.text = String(p.text || "PRO").slice(0, 16);
+        feat.op = p.op || "join";
+        feat.w = Math.max(8, Number(p.w) || 36);
+        feat.d = Math.max(5, Number(p.d) || 12);
+        feat.h = Math.max(0.6, Number(p.h) || 1.8);
+      },
+      getDoneMsg: (p) => L(`✅ Texto "${p.text}" aplicado (${r1(p.h)} mm)`, `✅ Text "${p.text}" applied`),
+    });
+  }
+
+  // ---- 12) Diálogo PRIMITIVA 3D (Caja, Cilindro, Tubo, Cono, Esfera, Cuña) ----
+  function openPrimitiveDialog(feat, preSnap) {
+    const titles = {
+      box: L("CAJA (BOX)", "BOX"),
+      cylinder: L("CILINDRO (CYLINDER)", "CYLINDER"),
+      tube: L("TUBO / ANILLO (TUBE)", "TUBE"),
+      cone: L("CONO (CONE)", "CONE"),
+      sphere: L("ESFERA (SPHERE)", "SPHERE"),
+      wedge: L("CUÑA (WEDGE)", "WEDGE"),
+    };
+    openOpDialog({
+      kind: "primitive",
+      icon: "primitives",
+      title: titles[feat.type] || feat.type.toUpperCase(),
+      subtitle: feat.name || feat.type,
+      preSnap,
+      targetId: feat.id,
+      params: {
+        op: feat.op || "join",
+        w: Number(feat.w) || 30,
+        d: Number(feat.d) || 24,
+        h: Number(feat.h) || 14,
+        fillet: Number(feat.fillet) || 0,
+        diam: Number(feat.diam) || 24,
+        sides: Number(feat.sides) || 0,
+        outer_diam: Number(feat.outer_diam) || 26,
+        inner_diam: Number(feat.inner_diam) || 16,
+        bottom_diam: Number(feat.bottom_diam) || 24,
+        top_diam: Number(feat.top_diam) || 8,
+      },
+      getFields: () => {
+        const out = [
+          {
+            type: "pills", key: "op", label: L("Operación", "Operation"),
+            options: [
+              { value: "join", label: `➕ ${L("Unir", "Join")}` },
+              { value: "cut", label: `➖ ${L("Cortar", "Cut")}`, cls: "is-cut" },
+            ],
+          },
+        ];
+        if (feat.type === "box") {
+          out.push({ type: "number", key: "w", label: L("Ancho W", "Width W"), unit: "mm", min: 2, max: 240, sMin: 4, sMax: 100, step: 1, slider: true });
+          out.push({ type: "number", key: "d", label: L("Fondo D", "Depth D"), unit: "mm", min: 2, max: 240, sMin: 4, sMax: 100, step: 1, slider: true });
+          out.push({ type: "number", key: "h", label: L("Alto H", "Height H"), unit: "mm", min: 1, max: 220, sMin: 2, sMax: 80, step: 1, slider: true });
+          out.push({ type: "number", key: "fillet", label: L("Redondeo R", "Fillet R"), unit: "mm", min: 0, max: 40, sMin: 0, sMax: 15, step: 0.5, slider: true });
+        } else if (feat.type === "cylinder") {
+          out.push({ type: "number", key: "diam", label: L("Diámetro Ø", "Diameter Ø"), unit: "mm", min: 2, max: 220, sMin: 4, sMax: 90, step: 0.5, slider: true });
+          out.push({ type: "number", key: "h", label: L("Alto H", "Height H"), unit: "mm", min: 1, max: 220, sMin: 2, sMax: 80, step: 1, slider: true });
+          out.push({
+            type: "select", key: "sides", label: L("Forma", "Shape"),
+            options: [
+              { value: "0", label: L("Redondo", "Round") },
+              { value: "6", label: L("Hexágono (6)", "Hexagon (6)") },
+              { value: "8", label: L("Octágono (8)", "Octagon (8)") },
+              { value: "3", label: L("Triángulo (3)", "Triangle (3)") },
+            ],
+          });
+        } else if (feat.type === "tube") {
+          out.push({ type: "number", key: "outer_diam", label: L("Ø Exterior", "Outer Ø"), unit: "mm", min: 4, max: 220, sMin: 6, sMax: 90, step: 0.5, slider: true });
+          out.push({ type: "number", key: "inner_diam", label: L("Ø Interior", "Inner Ø"), unit: "mm", min: 1, max: 210, sMin: 2, sMax: 80, step: 0.5, slider: true });
+          out.push({ type: "number", key: "h", label: L("Alto H", "Height H"), unit: "mm", min: 1, max: 220, sMin: 2, sMax: 80, step: 1, slider: true });
+        } else if (feat.type === "cone") {
+          out.push({ type: "number", key: "bottom_diam", label: L("Ø Base", "Base Ø"), unit: "mm", min: 1, max: 220, sMin: 4, sMax: 90, step: 0.5, slider: true });
+          out.push({ type: "number", key: "top_diam", label: L("Ø Punta", "Top Ø"), unit: "mm", min: 0.5, max: 220, sMin: 1, sMax: 80, step: 0.5, slider: true });
+          out.push({ type: "number", key: "h", label: L("Alto H", "Height H"), unit: "mm", min: 2, max: 220, sMin: 4, sMax: 80, step: 1, slider: true });
+        } else if (feat.type === "sphere") {
+          out.push({ type: "number", key: "diam", label: L("Diámetro Ø", "Diameter Ø"), unit: "mm", min: 3, max: 200, sMin: 6, sMax: 80, step: 1, slider: true });
+        } else {
+          out.push({ type: "number", key: "w", label: L("Ancho W", "Width W"), unit: "mm", min: 2, max: 220, sMin: 4, sMax: 90, step: 1, slider: true });
+          out.push({ type: "number", key: "d", label: L("Fondo D", "Depth D"), unit: "mm", min: 2, max: 220, sMin: 4, sMax: 90, step: 1, slider: true });
+          out.push({ type: "number", key: "h", label: L("Alto H", "Height H"), unit: "mm", min: 2, max: 220, sMin: 4, sMax: 80, step: 1, slider: true });
+        }
+        return out;
+      },
+      onApply: (p) => {
+        feat.op = p.op || "join";
+        if (feat.type === "box") { feat.w = Math.max(1, Number(p.w) || 30); feat.d = Math.max(1, Number(p.d) || 24); feat.h = Math.max(1, Number(p.h) || 14); feat.fillet = Math.max(0, Number(p.fillet) || 0); }
+        else if (feat.type === "cylinder") { feat.diam = Math.max(1, Number(p.diam) || 24); feat.h = Math.max(1, Number(p.h) || 14); feat.sides = Number(p.sides) || 0; }
+        else if (feat.type === "tube") { feat.outer_diam = Math.max(2, Number(p.outer_diam) || 26); feat.inner_diam = Math.max(0.5, Math.min(feat.outer_diam - 1, Number(p.inner_diam) || 16)); feat.h = Math.max(1, Number(p.h) || 14); }
+        else if (feat.type === "cone") { feat.bottom_diam = Math.max(1, Number(p.bottom_diam) || 24); feat.top_diam = Math.max(0.5, Number(p.top_diam) || 8); feat.h = Math.max(1, Number(p.h) || 14); }
+        else if (feat.type === "sphere") { feat.diam = Math.max(2, Number(p.diam) || 24); }
+        else { feat.w = Math.max(1, Number(p.w) || 30); feat.d = Math.max(1, Number(p.d) || 24); feat.h = Math.max(1, Number(p.h) || 14); }
+      },
+      getDoneMsg: () => L(`✅ ${feat.name || feat.type} creado`, `✅ ${feat.name || feat.type} created`),
+    });
+  }
+
+  function openEditDialogForFeature(feat) {
+    if (!feat) return;
+    const preSnap = snapshot3D();
+    st.selectedId = feat.id;
+    if (feat.type === "sketch_feature") {
+      const m = String(feat.mode_3d || "extrude").toLowerCase();
+      if (m === "sketch_only") { openSketchEditorFor(feat, false); return; }
+      if (m === "revolve") { openRevolveDialog(feat, preSnap); return; }
+      if (m === "shell") { openShellDialog(feat, preSnap); return; }
+      if (m === "loft") { openLoftDialog(feat, preSnap); return; }
+      openExtrudeDialog(feat, preSnap, null);
+      return;
+    }
+    if (feat.type === "screw_hole") { openHoleDialog(feat, preSnap, null); return; }
+    if (feat.type === "text") { openTextDialog(feat, preSnap); return; }
+    openPrimitiveDialog(feat, preSnap);
+  }
+
+  // =========================================================================
   // ACCIONES FUSION 360 SOBRE PERFILES DE BOCETO Y CARAS 3D (¡FORMA EXACTA!)
   // =========================================================================
   function createOperationFromSketchProfile(sketchFeat, mode3d, opType = "join", profileIdx = -1) {
     if (!sketchFeat) return;
+    const preSnap = snapshot3D();
     const plane = String(sketchFeat.plane || "XY").toUpperCase();
     const res = extractProfileEntitiesFromSketch(sketchFeat, profileIdx);
     if (!res.entities.length) {
@@ -1107,11 +2133,11 @@ export function createCadStudio({
       rx: Number(sketchFeat.rx) || 0, ry: Number(sketchFeat.ry) || 0, rz: Number(sketchFeat.rz) || 0,
       spool: Number(sketchFeat.spool) || 1, smooth: 0, visible: true, entities: res.entities,
     };
-    insertFeatureAtTimeline(newOp);
-    renderFeatureTreeAndInspector();
-    rebuildLive3DPrimitives();
-    updateSelectionBanner();
-    showToast(L(`✅ ${newOp.name} · Arrastra la flecha azul/roja en 3D o ajusta los mm`, `✅ ${newOp.name} · Drag the 3D arrow or enter exact mm`), 3000);
+    insertFeatureAtTimeline(newOp, false);
+    if (mode3d === "revolve") openRevolveDialog(newOp, preSnap);
+    else if (mode3d === "shell") openShellDialog(newOp, preSnap);
+    else if (mode3d === "loft") openLoftDialog(newOp, preSnap);
+    else openExtrudeDialog(newOp, preSnap, null);
   }
 
   function sketchOnPlaneOrOffset(plane = "XY", offset = 0, label = null) {
@@ -1146,6 +2172,8 @@ export function createCadStudio({
   function extrudeSelectedFace(isCut = false) {
     const face = st.selectedFace;
     if (!face) return;
+    const preSnap = snapshot3D();
+    const faceSnap = deepClone(face);
     const parent = st.features.find((x) => x.id === face.featureId);
     const dist = 10;
     const count = st.features.length + 1;
@@ -1226,16 +2254,15 @@ export function createCadStudio({
       }
     }
 
-    insertFeatureAtTimeline(nf);
-    renderFeatureTreeAndInspector();
-    rebuildLive3DPrimitives();
-    updateSelectionBanner();
-    showToast(L(`✅ ${nf.name} (siguiendo la forma exacta de la cara) · Arrastra la flecha 3D`, `✅ ${nf.name} (exact face contour) · Drag the 3D arrow`), 3000);
+    insertFeatureAtTimeline(nf, false);
+    openExtrudeDialog(nf, preSnap, faceSnap);
   }
 
   function holeOnSelectedFace() {
     const face = st.selectedFace;
     if (!face) return;
+    const preSnap = snapshot3D();
+    const faceSnap = deepClone(face);
     const h = 16, nf = makeDefaultFeature("screw_hole");
     nf.h = h; nf.x = r1(face.clickCad.x); nf.y = r1(face.clickCad.y);
     if (face.plane === "XY") {
@@ -1246,9 +2273,8 @@ export function createCadStudio({
     } else {
       nf.rx = 0; nf.ry = face.normalCad.x >= 0 ? 90 : -90; nf.x = r1(face.centerCad.x); nf.z = r1(face.clickCad.z - h * 0.5);
     }
-    insertFeatureAtTimeline(nf);
-    renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); updateSelectionBanner();
-    showToast(L("🔩 Barreno M4 colocado perpendicular a la cara", "🔩 M4 Hole placed on face"), 2400);
+    insertFeatureAtTimeline(nf, false);
+    openHoleDialog(nf, preSnap, faceSnap);
   }
 
   function shellSelectedFace() {
@@ -1256,11 +2282,11 @@ export function createCadStudio({
     if (!face) return;
     const parent = st.features.find((x) => x.id === face.featureId);
     if (!parent) return;
+    const preSnap = snapshot3D();
     if (parent.type === "sketch_feature") {
-      pushUndo3D();
       parent.mode_3d = "shell"; parent.wall_mm = parent.wall_mm || 2.6; parent.floor_mm = parent.floor_mm || 2.4;
-      st.selectedFace = null; renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); updateSelectionBanner();
-      showToast(L("📦 Carcasa hueca (Shell) aplicada", "📦 Shell applied"), 2400);
+      st.selectedId = parent.id; st.selectedFace = null; clearFaceHighlight();
+      openShellDialog(parent, preSnap, null);
       return;
     }
     if (parent.type === "box") {
@@ -1272,14 +2298,15 @@ export function createCadStudio({
         x: Number(parent.x) || 0, y: Number(parent.y) || 0, z: r1((Number(parent.z) || 0) + 2.4),
         rx: Number(parent.rx) || 0, ry: Number(parent.ry) || 0, rz: Number(parent.rz) || 0, spool: 1, visible: true,
       };
-      insertFeatureAtTimeline(nf); renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); updateSelectionBanner();
-      showToast(L("📦 Cavidad de vaciado creada", "📦 Shell cavity created"), 2400);
+      insertFeatureAtTimeline(nf, false);
+      openShellDialog(nf, preSnap, deepClone(parent));
     }
   }
 
   function textOnSelectedFace() {
     const face = st.selectedFace;
     if (!face) return;
+    const preSnap = snapshot3D();
     const nf = makeDefaultFeature("text");
     nf.w = Math.max(12, Math.min(80, r1(face.plane === "YZ" ? face.spanCad.y * 0.75 : face.spanCad.x * 0.75)));
     nf.d = Math.max(7, Math.min(26, r1(nf.w * 0.3)));
@@ -1287,11 +2314,84 @@ export function createCadStudio({
     if (face.plane === "XY") nf.z = r1(face.centerCad.z - 0.2);
     else if (face.plane === "XZ") { nf.rx = 90; nf.y = r1(face.centerCad.y + (face.normalCad.y >= 0 ? 0.6 : -0.6)); nf.z = r1(face.centerCad.z - nf.h * 0.5); }
     else { nf.ry = 90; nf.x = r1(face.centerCad.x + (face.normalCad.x >= 0 ? 0.6 : -0.6)); nf.z = r1(face.centerCad.z - nf.h * 0.5); }
-    insertFeatureAtTimeline(nf); renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); updateSelectionBanner();
+    insertFeatureAtTimeline(nf, false);
+    openTextDialog(nf, preSnap);
   }
 
-  function selectPlanarFaceFromHit(hit) {
-    clearFaceHighlight();
+  /**
+   * Detecta si el clic aterrizó cerca (<= 7.5px) de una ARISTA 3D afilada del sólido clicado!
+   */
+  function tryDetectSharpEdgeAtClick(hit, clientX, clientY, canvasEl) {
+    const mesh = hit.object;
+    if (!mesh || !mesh.geometry || !camera || !canvasEl) return null;
+    mesh.updateWorldMatrix(true, false);
+    if (!mesh.userData._edgePos) {
+      const eg = new THREE.EdgesGeometry(mesh.geometry, 24);
+      mesh.userData._edgePos = eg.attributes.position.array.slice();
+      eg.dispose();
+    }
+    const arr = mesh.userData._edgePos;
+    if (!arr || arr.length < 6) return null;
+
+    const rect = canvasEl.getBoundingClientRect();
+    const cx = clientX - rect.left, cy = clientY - rect.top;
+    const va = new THREE.Vector3(), vb = new THREE.Vector3();
+    const pa = new THREE.Vector3(), pb = new THREE.Vector3();
+    const ab = new THREE.Vector3(), ap = new THREE.Vector3(), closest3 = new THREE.Vector3();
+
+    let best = null;
+    let bestPx = 7.5;
+    for (let i = 0; i < arr.length; i += 6) {
+      va.set(arr[i], arr[i + 1], arr[i + 2]).applyMatrix4(mesh.matrixWorld);
+      vb.set(arr[i + 3], arr[i + 4], arr[i + 5]).applyMatrix4(mesh.matrixWorld);
+      // Asegurar que la arista esté cerca del punto 3D clicado (evitar aristas del lado oculto!)
+      ab.subVectors(vb, va);
+      const l2 = ab.lengthSq();
+      if (l2 < 0.04) continue;
+      ap.subVectors(hit.point, va);
+      const t3 = Math.max(0, Math.min(1, ap.dot(ab) / l2));
+      closest3.copy(va).addScaledVector(ab, t3);
+      if (closest3.distanceTo(hit.point) > 5.5) continue;
+
+      pa.copy(va).project(camera);
+      pb.copy(vb).project(camera);
+      if (pa.z > 1 || pb.z > 1) continue;
+      const ax = (pa.x * 0.5 + 0.5) * rect.width, ay = (-pa.y * 0.5 + 0.5) * rect.height;
+      const bx = (pb.x * 0.5 + 0.5) * rect.width, by = (-pb.y * 0.5 + 0.5) * rect.height;
+      const vx = bx - ax, vy = by - ay, sl2 = vx * vx + vy * vy + 1e-9;
+      const ts = Math.max(0, Math.min(1, ((cx - ax) * vx + (cy - ay) * vy) / sl2));
+      const dPx = Math.hypot(cx - (ax + vx * ts), cy - (ay + vy * ts));
+      if (dPx < bestPx) {
+        bestPx = dPx;
+        const aW = va.clone(), bW = vb.clone();
+        const aCad = { x: r1(aW.x), y: r1(-aW.z), z: r1(aW.y) };
+        const bCad = { x: r1(bW.x), y: r1(-bW.z), z: r1(bW.y) };
+        const midCad = { x: r1(0.5 * (aCad.x + bCad.x)), y: r1(0.5 * (aCad.y + bCad.y)), z: r1(0.5 * (aCad.z + bCad.z)) };
+        const k1 = `${aCad.x}_${aCad.y}_${aCad.z}`, k2 = `${bCad.x}_${bCad.y}_${bCad.z}`;
+        const key = `${mesh.userData.featureId}|E|${k1 < k2 ? k1 + "|" + k2 : k2 + "|" + k1}`;
+        best = { key, featureId: mesh.userData.featureId, aWorld: aW, bWorld: bW, aCad, bCad, midCad, lengthMm: Math.round(aW.distanceTo(bW) * 10) / 10 };
+      }
+    }
+    return best;
+  }
+
+  function selectEdgeFromCandidate(edge, additive = false) {
+    if (!edge) return;
+    if (!additive) {
+      st.selectedFaces = [];
+      st.selectedEdges = [edge];
+    } else {
+      const idx = st.selectedEdges.findIndex((e) => e.key === edge.key);
+      if (idx >= 0) st.selectedEdges.splice(idx, 1);
+      else st.selectedEdges.push(edge);
+    }
+    st.selectedFace = st.selectedFaces[st.selectedFaces.length - 1] || null;
+    st.selectedId = edge.featureId;
+    st.selectedProfile = null;
+    rebuildSelectionHighlights();
+  }
+
+  function selectPlanarFaceFromHit(hit, additive = false) {
     const mesh = hit.object, fid = mesh.userData.featureId;
     if (!hit.face || !mesh.geometry) return;
     mesh.updateWorldMatrix(true, false);
@@ -1332,16 +2432,6 @@ export function createCadStudio({
       }
     }
 
-    if (hlVerts.length >= 9 && scene) {
-      const hlGeom = new THREE.BufferGeometry();
-      hlGeom.setAttribute("position", new THREE.Float32BufferAttribute(hlVerts, 3));
-      hlGeom.computeVertexNormals();
-      faceHighlightMesh = new THREE.Mesh(hlGeom, new THREE.MeshBasicMaterial({ color: 0x2563eb, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false }));
-      scene.add(faceHighlightMesh);
-      faceHighlightEdges = new THREE.LineSegments(new THREE.EdgesGeometry(hlGeom, 20), new THREE.LineBasicMaterial({ color: 0x38bdf8 }));
-      scene.add(faceHighlightEdges);
-    }
-
     const nCad = { x: nWorld.x, y: -nWorld.z, z: nWorld.y };
     const clickCad = { x: hit.point.x, y: -hit.point.z, z: hit.point.y };
     if (minX > maxX) { minX = clickCad.x - 10; maxX = clickCad.x + 10; minY = clickCad.y - 10; maxY = clickCad.y + 10; minZ = clickCad.z - 5; maxZ = clickCad.z + 5; }
@@ -1353,22 +2443,40 @@ export function createCadStudio({
 
     const centerCad = { x: 0.5 * (minX + maxX), y: 0.5 * (minY + maxY), z: 0.5 * (minZ + maxZ) };
     const boundaryLoops = extractPlanarFaceBoundaryLoops(cadTris, plane, centerCad);
-
-    st.selectedId = fid;
-    st.selectedProfile = null;
-    st.selectedFace = {
-      featureId: fid, label, plane, normalCad: nCad, clickCad, centerCad,
+    const key = `${fid}|F|${plane}|${r1(centerCad.x)}_${r1(centerCad.y)}_${r1(centerCad.z)}`;
+    const faceObj = {
+      key, featureId: fid, label, plane, normalCad: nCad, clickCad, centerCad, hlVerts,
       spanCad: { x: maxX - minX, y: maxY - minY, z: maxZ - minZ },
       boundsCad: { minX, maxX, minY, maxY, minZ, maxZ },
       areaMm2: Math.round(faceArea * 10) / 10,
       boundaryLoops,
     };
+
+    if (!additive) {
+      st.selectedEdges = [];
+      st.selectedFaces = [faceObj];
+    } else {
+      const idx = st.selectedFaces.findIndex((f) => f.key === key);
+      if (idx >= 0) st.selectedFaces.splice(idx, 1);
+      else st.selectedFaces.push(faceObj);
+    }
+    st.selectedId = fid;
+    st.selectedProfile = null;
+    st.selectedFace = st.selectedFaces[st.selectedFaces.length - 1] || null;
+    rebuildSelectionHighlights();
   }
 
   function updateSelectionBanner() {
     if (!hostEl) return;
     const bar = hostEl.querySelector("#f360-sel-actions");
     if (!bar) return;
+
+    // Si hay un diálogo de operación abierto (Extruir, Fillet, etc.), ocultar barra inferior para no encimar
+    if (st.opDialog) {
+      bar.classList.add("hidden");
+      bar.innerHTML = "";
+      return;
+    }
 
     // 1) Modo Selector de Plano/Cara para Nuevo Boceto (estilo Fusion 360!)
     if (st.pickingSketchPlane) {
@@ -1438,27 +2546,54 @@ export function createCadStudio({
       }
     }
 
-    // 4) Cara 3D seleccionada
-    if (st.selectedFace) {
-      const face = st.selectedFace;
+    // 4) Selección de Caras 3D y/o Aristas 3D (¡Soporte completo de selección múltiple con Ctrl+Clic!)
+    const nFaces = (st.selectedFaces || []).length;
+    const nEdges = (st.selectedEdges || []).length;
+    if (nFaces > 0 || nEdges > 0) {
       bar.classList.remove("hidden");
-      bar.innerHTML = `
-        <span class="f360-sel-tag">🎯 ${face.label} (${r1(face.spanCad.x)}×${r1(face.plane === "XY" ? face.spanCad.y : face.spanCad.z)} mm · ${face.areaMm2} mm²)</span>
-        <button type="button" data-face-act="sketch">${cadIcon("create_sketch", 14)} ${L("Boceto en Cara", "Sketch on Face")}</button>
-        <button type="button" data-face-act="extrude">${cadIcon("extrude", 14)} ${L("Extruir Cara (E)", "Extrude Face (E)")}</button>
-        <button type="button" data-face-act="cut">${cadIcon("cut_tile", 14)} ${L("Cortar", "Cut")}</button>
-        <button type="button" data-face-act="hole">${cadIcon("hole", 14)} ${L("Barreno (H)", "Hole (H)")}</button>
-        <button type="button" data-face-act="shell">${cadIcon("shell", 14)} ${L("Vaciado", "Shell")}</button>
-        <button type="button" data-face-act="text">🔤 ${L("Texto", "Text")}</button>
-        <button type="button" data-face-act="clear" class="f360-sel-x">✕</button>
-      `;
+      if (nFaces === 1 && nEdges === 0) {
+        const face = st.selectedFaces[0];
+        bar.innerHTML = `
+          <span class="f360-sel-tag">🎯 ${face.label} (${r1(face.spanCad.x)}×${r1(face.plane === "XY" ? face.spanCad.y : face.spanCad.z)} mm · ${face.areaMm2} mm²)</span>
+          <button type="button" data-face-act="sketch">${cadIcon("create_sketch", 14)} ${L("Boceto en Cara", "Sketch on Face")}</button>
+          <button type="button" data-face-act="extrude">${cadIcon("extrude", 14)} ${L("Extruir Cara (E)", "Extrude Face (E)")}</button>
+          <button type="button" data-face-act="cut">${cadIcon("cut_tile", 14)} ${L("Cortar", "Cut")}</button>
+          <button type="button" data-face-act="fillet">${cadIcon("fillet_3d", 14)} ${L("Fillet (F)", "Fillet (F)")}</button>
+          <button type="button" data-face-act="hole">${cadIcon("hole", 14)} ${L("Barreno (H)", "Hole (H)")}</button>
+          <button type="button" data-face-act="shell">${cadIcon("shell", 14)} ${L("Vaciado", "Shell")}</button>
+          <button type="button" data-face-act="text">🔤 ${L("Texto", "Text")}</button>
+          <button type="button" data-face-act="clear" class="f360-sel-x">✕</button>
+        `;
+      } else {
+        const parts = [];
+        if (nFaces > 0) {
+          const totA = Math.round(st.selectedFaces.reduce((s, f) => s + (f.areaMm2 || 0), 0) * 10) / 10;
+          parts.push(L(`${nFaces} Cara(s) (${totA} mm²)`, `${nFaces} Face(s) (${totA} mm²)`));
+        }
+        if (nEdges > 0) {
+          const totL = Math.round(st.selectedEdges.reduce((s, e) => s + (e.lengthMm || 0), 0) * 10) / 10;
+          parts.push(L(`${nEdges} Arista(s) (L=${totL} mm)`, `${nEdges} Edge(s) (L=${totL} mm)`));
+        }
+        bar.innerHTML = `
+          <span class="f360-sel-tag">✅ ${parts.join(" + ")}</span>
+          ${nFaces > 0 ? `<button type="button" data-face-act="extrude">${cadIcon("extrude", 14)} ${L("Extruir (E)", "Extrude (E)")}</button>` : ""}
+          ${nFaces > 0 ? `<button type="button" data-face-act="cut">${cadIcon("cut_tile", 14)} ${L("Cortar", "Cut")}</button>` : ""}
+          <button type="button" data-face-act="fillet">${cadIcon("fillet_3d", 14)} ${L("Fillet (F)", "Fillet (F)")}</button>
+          <button type="button" data-face-act="clear" class="f360-sel-x">✕</button>
+        `;
+      }
       bar.querySelectorAll("[data-face-act]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const act = btn.dataset.faceAct;
-          if (act === "clear") { st.selectedFace = null; clearFaceHighlight(); updateSelectionBanner(); return; }
+          if (act === "clear") { clearAll3DSelection(); updateSelectionBanner(); return; }
           if (act === "sketch") sketchOnSelectedFace();
           else if (act === "extrude") extrudeSelectedFace(false);
           else if (act === "cut") extrudeSelectedFace(true);
+          else if (act === "fillet") {
+            const fids = [...st.selectedFaces.map((x) => x.featureId), ...st.selectedEdges.map((x) => x.featureId)];
+            clearAll3DSelection();
+            openMultiFilletDialog(fids, snapshot3D());
+          }
           else if (act === "hole") holeOnSelectedFace();
           else if (act === "shell") shellSelectedFace();
           else if (act === "text") textOnSelectedFace();
@@ -1554,7 +2689,8 @@ export function createCadStudio({
       pickMeshes.push(mesh);
     }
 
-    if (!st.selectedFace) clearFaceHighlight();
+    if (!st.selectedFaces.length && !st.selectedEdges.length) clearFaceHighlight();
+    else rebuildSelectionHighlights();
     rebuildOriginAndConstructPlanes();
     rebuildExtrudeArrowGizmo();
     updateSectionClipping();
@@ -1592,6 +2728,7 @@ export function createCadStudio({
     constructPlanesGroup = new THREE.Group(); scene.add(constructPlanesGroup);
     extrudeArrowGroup = new THREE.Group(); scene.add(extrudeArrowGroup);
     measureGroup = new THREE.Group(); scene.add(measureGroup);
+    selectionHighlightGroup = new THREE.Group(); scene.add(selectionHighlightGroup);
 
     // Raycasting para: 1) Arrastre de Flecha 3D de Extrusión, 2) Selección de Planos, 3) Medir (I), 4) Caras 3D y Perfiles!
     const ray = new THREE.Raycaster();
@@ -1640,7 +2777,7 @@ export function createCadStudio({
       if (!arrowDrag.moved) {
         if (Math.hypot(dx, dy) < 4) return;
         arrowDrag.moved = true;
-        pushUndo3D();
+        if (!st.opDialog) pushUndo3D();
       }
       const deltaMm = Math.round(((dx * arrowDrag.ux + dy * arrowDrag.uy) / Math.max(0.8, arrowDrag.pxPerMm)) * 2) / 2;
       const f = arrowDrag.feat;
@@ -1663,6 +2800,7 @@ export function createCadStudio({
         dragPill.classList.remove("hidden");
         dragPill.classList.toggle("is-cut", f.op === "cut");
       }
+      syncOpDialogFromArrow(f);
       rebuildLive3DPrimitives();
     });
 
@@ -1727,25 +2865,29 @@ export function createCadStudio({
         return;
       }
 
-      // Selección de Planos de Construcción si clicados
+      // Selección de Caras 3D, Aristas 3D (con Ctrl+Clic múltiple!) y Planos de Construcción
       const cpHits = ray.intersectObjects(planePickMeshes.filter((m) => m.userData.pickKind === "construct_plane"), false);
       const hits = ray.intersectObjects(pickMeshes, false);
+      const additive = !!(e.ctrlKey || e.metaKey);
       if (hits.length && hits[0].object.userData.featureId) {
         const hit = hits[0];
         if (hit.object.userData.pickKind === "sketch_profile") {
-          clearFaceHighlight(); st.selectedFace = null;
+          clearAll3DSelection();
           st.selectedId = hit.object.userData.featureId;
           st.selectedProfile = { featureId: hit.object.userData.featureId, profileIdx: hit.object.userData.profileIdx };
         } else {
-          selectPlanarFaceFromHit(hit);
+          // Detectar si el clic tocó una ARISTA afilada (<= 7.5 px) o una CARA plana!
+          const edgeHit = tryDetectSharpEdgeAtClick(hit, e.clientX, e.clientY, canvasEl);
+          if (edgeHit) selectEdgeFromCandidate(edgeHit, additive);
+          else selectPlanarFaceFromHit(hit, additive);
         }
         renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); updateSelectionBanner();
       } else if (cpHits.length) {
         const ud = cpHits[0].object.userData;
         sketchOnPlaneOrOffset(ud.plane, ud.offset, ud.name);
-      } else {
-        st.selectedFace = null; st.selectedProfile = null;
-        clearFaceHighlight(); updateSelectionBanner(); rebuildLive3DPrimitives();
+      } else if (!additive) {
+        clearAll3DSelection();
+        updateSelectionBanner(); rebuildLive3DPrimitives();
       }
     });
 
@@ -1817,6 +2959,9 @@ export function createCadStudio({
         <div class="f360-ribbon">
           <div class="f360-group">
             <div class="f360-group-btns">
+              <button type="button" class="f360-tool-btn active" id="btn-f360-select3d" data-f360-act="select" title="${L("Seleccionar Caras y Aristas (V / Esc) · Ctrl+Clic = Múltiple", "Select Faces & Edges (V / Esc) · Ctrl+Click = Multi")}">
+                <span class="f360-ico">${cadIcon("select", 20)}</span><small>${L("Selec (V)", "Select (V)")}</small>
+              </button>
               <button type="button" class="f360-tool-btn f360-tool-primary" data-f360-act="create_sketch">
                 <span class="f360-ico">${cadIcon("create_sketch", 20)}</span><small>${L("Boceto", "Sketch")}</small>
               </button>
@@ -1940,11 +3085,12 @@ export function createCadStudio({
                 <button type="button" id="btn-cad-mode-csg" class="${st.viewMode === "csg" ? "active" : ""}">⚙️ ${L("Sólido CSG", "CSG Solid")}</button>
               </div>
               <div id="f360-arrow-pill" class="f360-arrow-pill hidden"></div>
+              <div id="f360-op-dialog" class="f360-op-dialog hidden"></div>
               <div id="f360-sel-actions" class="f360-sel-actions hidden"></div>
               <div id="cad-stats-pill" class="cad-stats-pill ${st.csgStats ? "" : "hidden"}"></div>
             </div>
             <div class="cad-legend">
-              <span>🎯 ${L("Arrastra la flecha azul/roja 3D para extruir/cortar · Clic en cualquier cara 3D o perfil azul", "Drag the 3D blue/red arrow to extrude/cut · Click any 3D face or blue profile")}</span>
+              <span>🎯 ${L("Arrastra la flecha 3D · Clic = Cara o Arista · Ctrl+Clic = Selección múltiple · Esc = Solo Seleccionar", "Drag 3D arrow · Click = Face or Edge · Ctrl+Click = Multi-select · Esc = Select only")}</span>
             </div>
           </div>
 
@@ -1989,6 +3135,7 @@ export function createCadStudio({
       if (st.selectedFace) { sketchOnSelectedFace(); return; }
       st.pickingSketchPlane = !st.pickingSketchPlane;
       st.inspectMode = null;
+      hostEl.querySelector("#btn-f360-select3d")?.classList.toggle("active", !st.pickingSketchPlane && !st.inspectMode);
       rebuildOriginAndConstructPlanes();
       updateSelectionBanner();
     };
@@ -2059,8 +3206,24 @@ export function createCadStudio({
     hostEl.querySelector("#btn-f360-prim-menu").addEventListener("click", (e) => { e.stopPropagation(); primPop.classList.toggle("hidden"); });
     hostEl.addEventListener("click", () => primPop && primPop.classList.add("hidden"));
 
-    // Acciones Ribbon Fusion 360 (CREATE | MODIFY | CONSTRUCT | INSPECT)
+    const activateSelect3D = (clearSel = false) => {
+      if (st.opDialog) cancelOpDialog(true);
+      st.pickingSketchPlane = false;
+      st.inspectMode = null;
+      primPop?.classList.add("hidden");
+      hostEl.querySelector('[data-f360-act="measure"]')?.classList.remove("active");
+      hostEl.querySelector("#btn-f360-select3d")?.classList.add("active");
+      if (clearSel) clearAll3DSelection();
+      rebuildOriginAndConstructPlanes();
+      rebuildMeasureOverlay();
+      updateSelectionBanner();
+      rebuildLive3DPrimitives();
+    };
+
+    // Acciones Ribbon Fusion 360 (CREATE | MODIFY | CONSTRUCT | INSPECT) — TODAS con diálogo para elegir cuánto modificar!
     const runRibbonAction = (act) => {
+      if (act === "select") { activateSelect3D(false); return; }
+      if (st.opDialog) cancelOpDialog(true);
       const cur = st.features.find((x) => x.id === st.selectedId);
       if (act === "create_sketch") { startSketchFlow(); return; }
       if (act === "extrude" || act === "revolve" || act === "shell" || act === "loft") {
@@ -2076,46 +3239,73 @@ export function createCadStudio({
           if (act === "shell") { shellSelectedFace(); return; }
         }
         if (cur && cur.type === "sketch_feature") {
-          pushUndo3D(); cur.mode_3d = act; st.viewMode = "design";
-          updateModeButtons(); renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
+          const preSnap = snapshot3D();
+          cur.mode_3d = act; st.viewMode = "design"; updateModeButtons();
+          if (act === "revolve") openRevolveDialog(cur, preSnap);
+          else if (act === "shell") openShellDialog(cur, preSnap, null);
+          else if (act === "loft") openLoftDialog(cur, preSnap);
+          else openExtrudeDialog(cur, preSnap, null);
+        } else if (cur && act === "extrude" && ["box", "cylinder", "tube", "cone"].includes(cur.type)) {
+          openExtrudeDialog(cur, snapshot3D(), null);
+        } else if (cur && act === "shell" && cur.type === "box") {
+          const preSnap = snapshot3D();
+          const wall = 2.6;
+          const nf = {
+            id: uid(), type: "box", op: "cut", name: L(`Vaciado ${cur.name}`, `Shell ${cur.name}`),
+            w: Math.max(2, r1((Number(cur.w) || 20) - wall * 2)), d: Math.max(2, r1((Number(cur.d) || 20) - wall * 2)),
+            h: Math.max(2, Number(cur.h) || 12), fillet: Math.max(0, (Number(cur.fillet) || 0) - 1),
+            x: Number(cur.x) || 0, y: Number(cur.y) || 0, z: r1((Number(cur.z) || 0) + 2.4),
+            rx: Number(cur.rx) || 0, ry: Number(cur.ry) || 0, rz: Number(cur.rz) || 0, spool: 1, visible: true,
+          };
+          insertFeatureAtTimeline(nf, false);
+          openShellDialog(nf, preSnap, deepClone(cur));
         } else {
-          showToast(L("💡 Selecciona una cara 3D o crea un Boceto 2D primero", "💡 Select a 3D face or create a 2D Sketch first"), 2800);
+          showToast(L("💡 Selecciona una cara 3D, cuerpo o Boceto 2D primero", "💡 Select a 3D face, body, or 2D Sketch first"), 2800);
         }
         return;
       }
-      if (act === "fillet" && cur) {
-        pushUndo3D();
-        if (cur.type === "sketch_feature") cur.chamfer_mm = (Number(cur.chamfer_mm) || 0) > 0 ? 0 : 1.0;
-        else if (cur.type === "box") cur.fillet = (Number(cur.fillet) || 0) > 0 ? 0 : 3;
-        else cur.smooth = (Number(cur.smooth) || 0) > 0 ? 0 : 1.2;
-        renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); return;
+      if (act === "fillet") {
+        const fids = [...(st.selectedFaces || []).map((x) => x.featureId), ...(st.selectedEdges || []).map((x) => x.featureId)];
+        if (fids.length > 0) { clearAll3DSelection(); openMultiFilletDialog(fids, snapshot3D()); return; }
+        if (!cur) { showToast(L("💡 Selecciona un cuerpo, cara o arista para aplicar Fillet", "💡 Select a body, face, or edge to apply Fillet"), 2400); return; }
+        openFilletDialog(cur, snapshot3D());
+        return;
       }
-      if (act === "combine" && cur) {
-        pushUndo3D();
-        const ops = ["join", "cut", "intersect"];
-        cur.op = ops[(ops.indexOf(cur.op || "join") + 1) % ops.length];
-        renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); return;
+      if (act === "combine") {
+        if (!cur) { showToast(L("💡 Selecciona un cuerpo para Combinar", "💡 Select a body to Combine"), 2400); return; }
+        openCombineDialog(cur, snapshot3D());
+        return;
       }
-      if (act === "pat_circ") { hostEl.querySelector("#btn-cad-pat-circ")?.click(); return; }
-      if (act === "mirror_x") { hostEl.querySelector("#btn-cad-mirror-x")?.click(); return; }
+      if (act === "pat_circ") {
+        if (!cur) { showToast(L("💡 Selecciona un cuerpo para crear un Patrón", "💡 Select a body to create a Pattern"), 2400); return; }
+        openPatternDialog(cur, snapshot3D());
+        return;
+      }
+      if (act === "mirror_x") {
+        if (!cur) { showToast(L("💡 Selecciona un cuerpo para Simetría", "💡 Select a body to Mirror"), 2400); return; }
+        openMirrorDialog(cur, snapshot3D());
+        return;
+      }
       if (act === "offset_plane") {
-        pushUndo3D();
+        const preSnap = snapshot3D();
         const basePl = st.selectedFace ? st.selectedFace.plane : "XY";
-        const baseOff = st.selectedFace ? (basePl === "XY" ? st.selectedFace.centerCad.z + 12 : basePl === "XZ" ? st.selectedFace.centerCad.y + 12 : st.selectedFace.centerCad.x + 12) : (getGlobalBoundsCad().maxZ + 10);
-        st.constructionPlanes.push({ id: uid("pl"), name: L(`Plano ${basePl} +${r1(baseOff)}mm`, `${basePl} Plane +${r1(baseOff)}mm`), basePlane: basePl, offset: r1(baseOff), visible: true });
+        const baseOff = st.selectedFace
+          ? (basePl === "XY" ? st.selectedFace.centerCad.z + 12 : basePl === "XZ" ? st.selectedFace.centerCad.y + 12 : st.selectedFace.centerCad.x + 12)
+          : (getGlobalBoundsCad().maxZ + 10);
+        const cp = { id: uid("pl"), name: L(`Plano ${basePl} +${r1(baseOff)}mm`, `${basePl} Plane +${r1(baseOff)}mm`), basePlane: basePl, offset: r1(baseOff), visible: true };
+        st.constructionPlanes.push(cp);
         st.foldersOpen.construct = true;
-        renderFeatureTreeAndInspector(); rebuildOriginAndConstructPlanes();
-        showToast(L("📐 Plano de Desfase creado (clic en el plano naranja para bocetar ahí)", "📐 Offset Plane created (click orange plane to sketch on it)"), 3000);
+        openConstructPlaneDialog(cp, preSnap, false);
         return;
       }
       if (act === "midplane") {
-        pushUndo3D();
+        const preSnap = snapshot3D();
         const gb = getGlobalBoundsCad();
         const midZ = r1(0.5 * (gb.minZ + gb.maxZ));
-        st.constructionPlanes.push({ id: uid("pl"), name: L(`Plano Medio Z=${midZ}mm`, `Midplane Z=${midZ}mm`), basePlane: "XY", offset: midZ, visible: true });
+        const cp = { id: uid("pl"), name: L(`Plano Medio XY (${midZ}mm)`, `Midplane XY (${midZ}mm)`), basePlane: "XY", offset: midZ, visible: true };
+        st.constructionPlanes.push(cp);
         st.foldersOpen.construct = true;
-        renderFeatureTreeAndInspector(); rebuildOriginAndConstructPlanes();
-        showToast(L(`📐 Plano Medio creado en Z=${midZ} mm`, `📐 Midplane created at Z=${midZ} mm`), 2600);
+        openConstructPlaneDialog(cp, preSnap, true);
         return;
       }
       if (act === "measure") {
@@ -2123,6 +3313,7 @@ export function createCadStudio({
         st.pickingSketchPlane = false;
         st.measurePts = []; st.measureResult = null;
         hostEl.querySelector('[data-f360-act="measure"]')?.classList.toggle("active", st.inspectMode === "measure");
+        hostEl.querySelector("#btn-f360-select3d")?.classList.toggle("active", !st.pickingSketchPlane && !st.inspectMode);
         rebuildMeasureOverlay(); updateSelectionBanner();
         return;
       }
@@ -2182,13 +3373,18 @@ export function createCadStudio({
     hostEl.querySelectorAll("[data-add-prim]").forEach((btn) => {
       btn.addEventListener("click", () => {
         primPop?.classList.add("hidden");
+        if (st.opDialog) cancelOpDialog(true);
         const ptype = btn.dataset.addPrim;
         if (ptype === "screw_hole" && st.selectedFace) { holeOnSelectedFace(); return; }
         if (ptype === "text" && st.selectedFace) { textOnSelectedFace(); return; }
+        const preSnap = snapshot3D();
         const nf = makeDefaultFeature(ptype);
-        insertFeatureAtTimeline(nf);
-        if (ptype === "sketch_feature") { openSketchEditorFor(nf, true); return; }
-        updateModeButtons(); renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); updateSelectionBanner();
+        if (ptype === "sketch_feature") { insertFeatureAtTimeline(nf, true); openSketchEditorFor(nf, true); return; }
+        insertFeatureAtTimeline(nf, false);
+        updateModeButtons();
+        if (ptype === "screw_hole") openHoleDialog(nf, preSnap, null);
+        else if (ptype === "text") openTextDialog(nf, preSnap);
+        else openPrimitiveDialog(nf, preSnap);
       });
     });
 
@@ -2217,21 +3413,31 @@ export function createCadStudio({
         doRedo3D();
         return;
       }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (st.opDialog) { cancelOpDialog(); hostEl.querySelector("#btn-f360-select3d")?.classList.add("active"); return; }
+        const hadTool = st.pickingSketchPlane || !!st.inspectMode || (primPop && !primPop.classList.contains("hidden"));
+        if (hadTool) {
+          activateSelect3D(false);
+          showToast(L("🖱️ Solo Seleccionar activo (Caras/Aristas · Ctrl+Clic múltiple)", "🖱️ Select tool active (Faces/Edges · Ctrl+Click multi)"), 1600);
+        } else {
+          activateSelect3D(true);
+        }
+        return;
+      }
       if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA")) return;
       const k = e.key.toLowerCase();
-      if (k === "e" || k === "q") runRibbonAction("extrude");
+      if (k === "v") activateSelect3D(false);
+      else if (k === "e" || k === "q") runRibbonAction("extrude");
       else if (k === "h") { if (st.selectedFace) holeOnSelectedFace(); else hostEl.querySelector('[data-add-prim="screw_hole"]')?.click(); }
       else if (k === "f") runRibbonAction("fillet");
       else if (k === "i") runRibbonAction("measure");
       else if (k === "m") hostEl.querySelector('[data-cf="x"]')?.focus();
-      else if (k === "escape") {
-        st.selectedFace = null; st.selectedProfile = null; st.pickingSketchPlane = false; st.inspectMode = null;
-        clearFaceHighlight(); rebuildOriginAndConstructPlanes(); updateSelectionBanner(); rebuildLive3DPrimitives();
-      } else if ((k === "delete" || k === "backspace") && st.selectedId) {
+      else if ((k === "delete" || k === "backspace") && st.selectedId) {
         pushUndo3D();
         st.features = st.features.filter((x) => x.id !== st.selectedId);
         st.selectedId = st.features[0]?.id || null;
-        st.selectedFace = null; st.selectedProfile = null; clearFaceHighlight();
+        clearAll3DSelection();
         renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); updateSelectionBanner();
       }
     };
@@ -2494,8 +3700,7 @@ export function createCadStudio({
         if (e.target.closest("button")) return;
         const f = st.features.find((x) => x.id === row.dataset.treeSel);
         if (!f) return;
-        if (f.type === "sketch_feature" && String(f.mode_3d || "").toLowerCase() === "sketch_only") openSketchEditorFor(f, false);
-        else { st.selectedId = f.id; renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); hostEl.querySelector('[data-cf="h"]')?.focus(); }
+        openEditDialogForFeature(f);
       });
     });
     treeEl.querySelectorAll("[data-tree-edit-sk]").forEach((b) => b.addEventListener("click", () => {

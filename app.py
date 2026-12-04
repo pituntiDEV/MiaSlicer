@@ -102,7 +102,7 @@ CONFIG_PATH = ROOT_DIR / "config.json"
 UPLOADS_DIR = WORKSPACE_DIR / "uploads"
 PREVIEW_STL_PATH = WORKSPACE_DIR / "preview.stl"
 CAD_PREVIEW_STL_PATH = WORKSPACE_DIR / "cad_preview.stl"
-APP_VERSION = "2.8"
+APP_VERSION = "2.10"
 
 
 def _compute_backend_fingerprint() -> str:

@@ -6,7 +6,7 @@
  *  - Tab 3: Taller y Cámara (Inventario de Carretes + Costo Real, Cámara en Vivo, Alertas Telegram/Web)
  */
 
-import { createCadStudio } from "./cad_studio.js?v=17";
+import { createCadStudio } from "./cad_studio.js?v=19";
 
 const PRO_MAKERS = [
   { id: "colorforge", ico: "🎨", en: "ColorForge 4C", es: "ColorForge 4C" },
