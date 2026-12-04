@@ -12,7 +12,7 @@
 
 import * as THREE from "./vendor/three.module.min.js";
 import { OrbitControls } from "./vendor/OrbitControls.js";
-import { createFusionSketchEditor } from "./cad_sketch_editor.js?v=14";
+import { createFusionSketchEditor } from "./cad_sketch_editor.js?v=15";
 
 const PRIMITIVE_BTNS = [
   { type: "sketch_feature", ico: "✏️", en: "+New Sketch", es: "+Crear Boceto", cta: true },
@@ -263,16 +263,16 @@ export function createCadStudio({
   // Editor de Bocetos 2D estilo Fusion 360
   const sketchEditor = createFusionSketchEditor({
     getLang,
-    onFinish: (updatedEntities, updatedPlane) => {
+    onFinish: (updatedEntities, updatedPlane, savedSketchGraph) => {
       const f = st.features.find((x) => x.id === st.editingSketchId);
       if (f) {
         if (!updatedEntities.length) {
-          // Si terminó vacío, creamos un perfil base de 40x28 para que el 3D no quede en blanco
           f.entities = [{ id: uid(), kind: "rect", role: "add", cx: 0, cy: 0, w: 40, h: 28, fillet: 4, angle: 0 }];
-          showToast(L("ℹ️ Boceto vacío: se agregó un rectángulo base 40×28 mm", "ℹ️ Empty sketch: added starter 40×28 mm profile"), 3000);
+          showToast(L("ℹ️ Sin perfil cerrado: se agregó un rectángulo base 40×28 mm", "ℹ️ No closed profile: added starter 40×28 mm profile"), 3000);
         } else {
           f.entities = updatedEntities;
         }
+        if (savedSketchGraph) f.sketch_graph = savedSketchGraph;
         f.plane = updatedPlane || f.plane || "XY";
         st.selectedId = f.id;
       }
@@ -281,7 +281,7 @@ export function createCadStudio({
       st.viewMode = "design";
       st.csgStats = null;
       renderCadWorkspace();
-      showToast(L("✅ Boceto 2D actualizado -> ¡Elige Extruir, Revolución, Carcasa o Loft!", "✅ 2D Sketch applied -> Pick Extrude, Revolve, Shell, or Loft!"), 3200);
+      showToast(L("✅ Boceto 2D aplicado -> ¡Usa Extruir, Revolución, Vaciado o Loft!", "✅ 2D Sketch applied -> Use Extrude, Revolve, Shell, or Loft!"), 3200);
     },
     onCancel: () => {
       if (st.editingSketchIsNew && st.editingSketchId) {
@@ -872,40 +872,115 @@ export function createCadStudio({
       .join("");
 
     hostEl.innerHTML = `
-      <div class="cad-shell">
-        <!-- Barra superior de Proyecto y Plantillas -->
-        <div class="cad-top-bar">
-          <input id="cad-proj-name" class="st-input cad-name-in" type="text" maxlength="32" value="${st.projectName}" placeholder="${L("Nombre de pieza", "Part name")}" />
-          <select id="cad-tpl-select" class="cfg-select cad-sel">
-            <option value="">✨ ${L("Cargar plantilla...", "Load template...")}</option>
-            ${tplOpts}
-          </select>
-          <select id="cad-proj-select" class="cfg-select cad-sel">
-            <option value="">📂 ${L("Mis diseños", "My saved CAD")} (${st.projects.length})</option>
-            ${projOpts}
-          </select>
-          <button type="button" id="btn-cad-save-proj" class="btn-soft-action cad-mini-btn">💾 ${L("Guardar", "Save")}</button>
+      <div class="f360-shell">
+        <!-- BARRA SUPERIOR DE PESTAÑAS Y DOCUMENTO (AUTODESK FUSION 360) -->
+        <div class="f360-topbar">
+          <div class="f360-tabs">
+            <button type="button" class="f360-tab active" id="f360-tab-solid">🧊 ${L("SÓLIDO", "SOLID")}</button>
+            <button type="button" class="f360-tab" id="f360-tab-sketch">✏️ ${L("BOCETO", "SKETCH")}</button>
+            <input id="cad-proj-name" class="f360-doc-name" type="text" maxlength="32" value="${st.projectName}" placeholder="${L("Nombre de pieza", "Part name")}" />
+          </div>
+          <div class="f360-top-actions">
+            <select id="cad-tpl-select" class="f360-sel">
+              <option value="">✨ ${L("Plantillas...", "Templates...")}</option>
+              ${tplOpts}
+            </select>
+            <select id="cad-proj-select" class="f360-sel">
+              <option value="">📂 ${L("Mis CAD", "My CAD")} (${st.projects.length})</option>
+              ${projOpts}
+            </select>
+            <button type="button" id="btn-cad-save-proj" class="f360-mini-btn">💾 ${L("Guardar", "Save")}</button>
+          </div>
         </div>
 
-        <!-- Barra de Boceto 2D y Primitivas (estilo Create de Fusion 360) -->
-        <div class="cad-ribbon">
-          ${PRIMITIVE_BTNS.map(
-            (b) => `<button type="button" class="cad-prim-btn ${b.cta ? "cad-sketch-cta" : ""}" data-add-prim="${b.type}">
-              <span>${b.ico}</span><small>${isEs() ? b.es : b.en}</small>
-            </button>`
-          ).join("")}
+        <!-- CINTA DE HERRAMIENTAS AGRUPADAS ESTILO FUSION 360 (CREAR | MODIFICAR | PATRÓN | INSPECCIONAR) -->
+        <div class="f360-ribbon">
+          <div class="f360-group">
+            <div class="f360-group-btns">
+              <button type="button" class="f360-tool-btn f360-tool-primary" data-f360-act="create_sketch">
+                <span class="f360-ico">✏️</span><small>${L("Crear Boceto", "Create Sketch")}</small>
+              </button>
+              <button type="button" class="f360-tool-btn" data-f360-act="extrude">
+                <span class="f360-ico">⬆️</span><small>${L("Extruir (E)", "Extrude (E)")}</small>
+              </button>
+              <button type="button" class="f360-tool-btn" data-f360-act="revolve">
+                <span class="f360-ico">🔄</span><small>${L("Revolución", "Revolve")}</small>
+              </button>
+              <button type="button" class="f360-tool-btn" data-f360-act="loft">
+                <span class="f360-ico">🔀</span><small>${L("Loft", "Loft")}</small>
+              </button>
+              <button type="button" class="f360-tool-btn" data-add-prim="screw_hole">
+                <span class="f360-ico">🔩</span><small>${L("Barreno (H)", "Hole (H)")}</small>
+              </button>
+              <button type="button" class="f360-tool-btn" id="btn-f360-prim-menu">
+                <span class="f360-ico">🧊</span><small>${L("Primitivas ▾", "Primitives ▾")}</small>
+              </button>
+            </div>
+            <div class="f360-group-lbl">${L("CREAR", "CREATE")}</div>
+          </div>
+
+          <div class="f360-group">
+            <div class="f360-group-btns">
+              <button type="button" class="f360-tool-btn" data-f360-act="shell">
+                <span class="f360-ico">📦</span><small>${L("Vaciado / Shell", "Shell")}</small>
+              </button>
+              <button type="button" class="f360-tool-btn" data-f360-act="fillet">
+                <span class="f360-ico">◿</span><small>${L("Empalme / Chaf.", "Fillet / Chamf.")}</small>
+              </button>
+              <button type="button" class="f360-tool-btn" data-f360-act="combine">
+                <span class="f360-ico">🔗</span><small>${L("Combinar", "Combine")}</small>
+              </button>
+              <button type="button" class="f360-tool-btn" data-f360-act="pat_circ">
+                <span class="f360-ico">🔁</span><small>${L("Patrón Circ.", "Circ. Pattern")}</small>
+              </button>
+              <button type="button" class="f360-tool-btn" data-f360-act="mirror_x">
+                <span class="f360-ico">🪞</span><small>${L("Simetría", "Mirror")}</small>
+              </button>
+            </div>
+            <div class="f360-group-lbl">${L("MODIFICAR", "MODIFY")}</div>
+          </div>
+
+          <div class="f360-group">
+            <div class="f360-group-btns">
+              <button type="button" class="f360-tool-btn" id="btn-cad-preview-csg">
+                <span class="f360-ico">⚙️</span><small>${L("Sólido CSG", "Compute CSG")}</small>
+              </button>
+              <select id="cad-quality" class="f360-qual-sel" title="${L("Precisión de malla", "Mesh precision")}">
+                <option value="draft" ${st.quality === "draft" ? "selected" : ""}>⚡ ${L("Borrador", "Draft")}</option>
+                <option value="normal" ${st.quality === "normal" ? "selected" : ""}>⭐ ${L("Normal", "Normal")}</option>
+                <option value="fine" ${st.quality === "fine" ? "selected" : ""}>💎 ${L("Alta", "Fine")}</option>
+              </select>
+            </div>
+            <div class="f360-group-lbl">${L("INSPECCIONAR", "INSPECT")}</div>
+          </div>
         </div>
 
-        <!-- Área Principal: Visor 3D + Árbol Paramétrico e Inspector -->
-        <div class="cad-workspace">
+        <!-- Sub-menú desplegable de Primitivas (nunca se recorta en móvil ni escritorio) -->
+        <div id="f360-prim-pop" class="f360-prim-drawer hidden">
+          <span class="f360-prim-drawer-lbl">🧊 ${L("Primitivas 3D:", "3D Primitives:")}</span>
+          <button type="button" data-add-prim="box">🧊 ${L("Caja", "Box")}</button>
+          <button type="button" data-add-prim="cylinder">🛢️ ${L("Cilindro", "Cylinder")}</button>
+          <button type="button" data-add-prim="tube">⭕ ${L("Tubo", "Tube")}</button>
+          <button type="button" data-add-prim="cone">🔺 ${L("Cono", "Cone")}</button>
+          <button type="button" data-add-prim="sphere">⚪ ${L("Esfera", "Sphere")}</button>
+          <button type="button" data-add-prim="wedge">📐 ${L("Cuña", "Wedge")}</button>
+          <button type="button" data-add-prim="text">🔤 ${L("Texto 3D", "3D Text")}</button>
+        </div>
+
+        <!-- ESPACIO DE TRABAJO 3 ZONAS FUSION 360: NAVEGADOR | VISOR 3D + VIEWCUBE | DIALOGO OPERACIÓN -->
+        <div class="f360-workspace">
+          <!-- NAVEGADOR IZQUIERDO (BROWSER) -->
+          <aside id="f360-browser" class="f360-browser"></aside>
+
+          <!-- VISOR 3D CENTRAL -->
           <div class="cad-viewport-col">
             <div id="cad-stage-wrap" class="cad-stage-wrap">
               <canvas id="cad-canvas"></canvas>
               <div class="cad-cam-bar">
                 <button type="button" data-cad-cam="iso">Iso</button>
-                <button type="button" data-cad-cam="top">${L("Arriba", "Top")}</button>
+                <button type="button" data-cad-cam="top">${L("Sup.", "Top")}</button>
                 <button type="button" data-cad-cam="front">${L("Frente", "Front")}</button>
-                <button type="button" data-cad-cam="right">${L("Lado", "Right")}</button>
+                <button type="button" data-cad-cam="right">${L("Der.", "Right")}</button>
               </div>
               <div class="cad-mode-bar">
                 <button type="button" id="btn-cad-mode-design" class="${st.viewMode === "design" ? "active" : ""}">🎨 ${L("Diseño Vivo", "Live Edit")}</button>
@@ -920,28 +995,21 @@ export function createCadStudio({
             </div>
           </div>
 
+          <!-- INSPECTOR / DIÁLOGO DE OPERACIÓN DERECHO -->
           <div class="cad-sidebar-col">
-            <div class="cad-tree-header">
-              <strong>🌳 ${L("Árbol de Operaciones (Timeline)", "Feature Timeline")}</strong>
-              <span id="cad-feat-count" class="pill-value">${st.features.length}</span>
-            </div>
-            <div id="cad-feature-tree" class="cad-feature-tree"></div>
             <div id="cad-inspector" class="cad-inspector"></div>
           </div>
         </div>
 
-        <!-- Barra inferior de Compilación CSG y Envío a Impresora -->
-        <div class="cad-bottom-bar">
-          <select id="cad-quality" class="cfg-select" style="width:auto">
-            <option value="draft" ${st.quality === "draft" ? "selected" : ""}>⚡ ${L("Borrador rápido", "Fast Draft")}</option>
-            <option value="normal" ${st.quality === "normal" ? "selected" : ""}>⭐ ${L("Precisión Normal", "Normal Precision")}</option>
-            <option value="fine" ${st.quality === "fine" ? "selected" : ""}>💎 ${L("Alta Precisión", "Fine Precision")}</option>
-          </select>
-          <button type="button" id="btn-cad-preview-csg" class="btn-soft-action">
-            ⚙️ ${L("Calcular Sólido Real (CSG)", "Compute Real CSG Solid")}
-          </button>
-          <button type="button" id="btn-cad-export" class="btn-giant-go">
-            🚀 ${L("Enviar Pieza a MiaSlicer para Imprimir", "Send Part to MiaSlicer to Print")}
+        <!-- LÍNEA DE TIEMPO PARAMÉTRICA INFERIOR (FUSION 360 TIMELINE) + ENVIAR A IMPRIMIR -->
+        <div class="f360-timeline-bar">
+          <div class="f360-tl-head">
+            <span>⏱️ ${L("Línea de Tiempo (Timeline)", "Parametric Timeline")}</span>
+            <span id="cad-feat-count" class="pill-value">${st.features.length}</span>
+          </div>
+          <div id="cad-feature-tree" class="f360-timeline-strip"></div>
+          <button type="button" id="btn-cad-export" class="btn-giant-go f360-print-btn">
+            🚀 ${L("Enviar Pieza a MiaSlicer", "Send Part to MiaSlicer")}
           </button>
         </div>
       </div>
@@ -950,6 +1018,79 @@ export function createCadStudio({
     // Bind eventos principales
     hostEl.querySelector("#cad-proj-name").addEventListener("input", (e) => (st.projectName = e.target.value));
     hostEl.querySelector("#cad-quality").addEventListener("change", (e) => (st.quality = e.target.value));
+
+    const openOrCreateSketch = (plane = "XY", defaultMode = "extrude") => {
+      const nf = makeDefaultFeature("sketch_feature");
+      nf.plane = plane;
+      nf.mode_3d = defaultMode;
+      st.features.push(nf);
+      st.selectedId = nf.id;
+      st.viewMode = "design";
+      openSketchEditorFor(nf, true);
+    };
+
+    hostEl.querySelector("#f360-tab-sketch").addEventListener("click", () => {
+      const cur = st.features.find((x) => x.id === st.selectedId);
+      if (cur && cur.type === "sketch_feature") openSketchEditorFor(cur, false);
+      else openOrCreateSketch("XY", "extrude");
+    });
+
+    // Menú desplegable de Primitivas (CREATE ▾)
+    const primPop = hostEl.querySelector("#f360-prim-pop");
+    hostEl.querySelector("#btn-f360-prim-menu").addEventListener("click", (e) => {
+      e.stopPropagation();
+      primPop.classList.toggle("hidden");
+    });
+    hostEl.addEventListener("click", () => primPop && primPop.classList.add("hidden"));
+
+    // Acciones del Ribbon estilo Fusion 360
+    hostEl.querySelectorAll("[data-f360-act]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const act = btn.dataset.f360Act;
+        const cur = st.features.find((x) => x.id === st.selectedId);
+        if (act === "create_sketch") {
+          openOrCreateSketch("XY", "extrude");
+          return;
+        }
+        if (act === "extrude" || act === "revolve" || act === "shell" || act === "loft") {
+          if (cur && cur.type === "sketch_feature") {
+            cur.mode_3d = act;
+            st.viewMode = "design";
+            updateModeButtons();
+            renderFeatureTreeAndInspector();
+            rebuildLive3DPrimitives();
+          } else {
+            openOrCreateSketch(act === "revolve" ? "XZ" : "XY", act);
+          }
+          return;
+        }
+        if (act === "fillet") {
+          if (cur) {
+            if (cur.type === "sketch_feature") cur.chamfer_mm = (Number(cur.chamfer_mm) || 0) > 0 ? 0 : 1.0;
+            else if (cur.type === "box") cur.fillet = (Number(cur.fillet) || 0) > 0 ? 0 : 3;
+            else cur.smooth = (Number(cur.smooth) || 0) > 0 ? 0 : 1.2;
+            renderFeatureTreeAndInspector();
+            rebuildLive3DPrimitives();
+          }
+          return;
+        }
+        if (act === "combine" && cur) {
+          const ops = ["join", "cut", "intersect"];
+          cur.op = ops[(ops.indexOf(cur.op || "join") + 1) % ops.length];
+          renderFeatureTreeAndInspector();
+          rebuildLive3DPrimitives();
+          return;
+        }
+        if (act === "pat_circ") {
+          hostEl.querySelector("#btn-cad-pat-circ")?.click();
+          return;
+        }
+        if (act === "mirror_x") {
+          hostEl.querySelector("#btn-cad-mirror-x")?.click();
+          return;
+        }
+      });
+    });
 
     hostEl.querySelector("#cad-tpl-select").addEventListener("change", (e) => {
       const k = e.target.value;
@@ -1007,7 +1148,7 @@ export function createCadStudio({
         st.projects = res.projects || st.projects;
         const sel = hostEl.querySelector("#cad-proj-select");
         if (sel) {
-          sel.innerHTML = `<option value="">📂 ${L("Mis diseños", "My saved CAD")} (${st.projects.length})</option>` +
+          sel.innerHTML = `<option value="">📂 ${L("Mis CAD", "My CAD")} (${st.projects.length})</option>` +
             st.projects.map((p) => `<option value="${p.id}">📂 ${p.name} (${p.feature_count})</option>`).join("");
         }
         showToast(L(`💾 Proyecto "${st.projectName}" guardado`, `💾 Saved project "${st.projectName}"`), 2600);
@@ -1018,6 +1159,7 @@ export function createCadStudio({
 
     hostEl.querySelectorAll("[data-add-prim]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        primPop?.classList.add("hidden");
         const ptype = btn.dataset.addPrim;
         const nf = makeDefaultFeature(ptype);
         st.features.push(nf);
@@ -1076,6 +1218,7 @@ export function createCadStudio({
 
   function renderFeatureTreeAndInspector() {
     if (!hostEl) return;
+    const browserEl = hostEl.querySelector("#f360-browser");
     const treeEl = hostEl.querySelector("#cad-feature-tree");
     const inspEl = hostEl.querySelector("#cad-inspector");
     const cntEl = hostEl.querySelector("#cad-feat-count");
@@ -1084,6 +1227,88 @@ export function createCadStudio({
     const icoMap = { ...Object.fromEntries(PRIMITIVE_BTNS.map((b) => [b.type, b.ico])), sketch: "📋" };
     const opBadge = { join: "➕", cut: "➖", intersect: "✖️" };
 
+    // 1) Navegador estilo Fusion 360 (Origen XY/XZ/YZ + Cuerpos + Bocetos)
+    if (browserEl) {
+      const sketches = st.features.filter((f) => f.type === "sketch_feature");
+      browserEl.innerHTML = `
+        <div class="f360-br-title">🗂️ ${L("NAVEGADOR", "BROWSER")}</div>
+        <div class="f360-br-sec">
+          <div class="f360-br-hdr">📐 ${L("Unidades: mm", "Units: mm")}</div>
+        </div>
+        <div class="f360-br-sec">
+          <div class="f360-br-hdr">🧭 ${L("Origen (Clic = Boceto)", "Origin (Click = Sketch)")}</div>
+          <div class="f360-origin-row">
+            <button type="button" data-br-plane="XY">XY</button>
+            <button type="button" data-br-plane="XZ">XZ</button>
+            <button type="button" data-br-plane="YZ">YZ</button>
+          </div>
+        </div>
+        <div class="f360-br-sec">
+          <div class="f360-br-hdr">🧊 ${L("Cuerpos", "Bodies")} (${st.features.length})</div>
+          <div class="f360-br-list">
+            ${st.features
+              .map(
+                (f) => `<div class="f360-br-item ${f.id === st.selectedId ? "active" : ""} ${f.visible === false ? "is-hidden" : ""}" data-br-sel="${f.id}">
+                  <span>${icoMap[f.type] || "🧊"}</span>
+                  <span class="f360-br-name">${f.name || f.type}</span>
+                  <button type="button" data-br-vis="${f.id}" title="Toggle">${f.visible === false ? "🙈" : "👁️"}</button>
+                </div>`
+              )
+              .join("")}
+          </div>
+        </div>
+        <div class="f360-br-sec">
+          <div class="f360-br-hdr">✏️ ${L("Bocetos", "Sketches")} (${sketches.length})</div>
+          <div class="f360-br-list">
+            ${
+              sketches.length
+                ? sketches
+                    .map(
+                      (s) => `<div class="f360-br-item ${s.id === st.selectedId ? "active" : ""}" data-br-sel="${s.id}">
+                        <span>✏️</span>
+                        <span class="f360-br-name">${s.name} (${s.plane || "XY"})</span>
+                        <button type="button" data-br-edit="${s.id}" title="${L("Editar Boceto", "Edit Sketch")}">✏️</button>
+                      </div>`
+                    )
+                    .join("")
+                : `<div class="f360-br-empty">${L("Sin bocetos", "No sketches")}</div>`
+            }
+          </div>
+        </div>
+      `;
+
+      browserEl.querySelectorAll("[data-br-plane]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const nf = makeDefaultFeature("sketch_feature");
+          nf.plane = b.dataset.brPlane;
+          st.features.push(nf);
+          st.selectedId = nf.id;
+          openSketchEditorFor(nf, true);
+        });
+      });
+      browserEl.querySelectorAll("[data-br-sel]").forEach((row) => {
+        row.addEventListener("click", (e) => {
+          if (e.target.closest("button")) return;
+          st.selectedId = row.dataset.brSel;
+          renderFeatureTreeAndInspector();
+          rebuildLive3DPrimitives();
+        });
+      });
+      browserEl.querySelectorAll("[data-br-vis]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const f = st.features.find((x) => x.id === b.dataset.brVis);
+          if (f) { f.visible = f.visible === false ? true : false; renderFeatureTreeAndInspector(); rebuildLive3DPrimitives(); }
+        });
+      });
+      browserEl.querySelectorAll("[data-br-edit]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const f = st.features.find((x) => x.id === b.dataset.brEdit);
+          if (f) openSketchEditorFor(f, false);
+        });
+      });
+    }
+
+    // 2) Línea de tiempo horizontal inferior (Timeline estilo Fusion 360)
     treeEl.innerHTML = st.features
       .map((f, idx) => {
         const sel = f.id === st.selectedId ? "active" : "";
