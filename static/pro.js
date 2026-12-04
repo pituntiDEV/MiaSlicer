@@ -6,7 +6,7 @@
  *  - Tab 3: Taller y Cámara (Inventario de Carretes + Costo Real, Cámara en Vivo, Alertas Telegram/Web)
  */
 
-import { createCadStudio } from "./cad_studio.js?v=15";
+import { createCadStudio } from "./cad_studio.js?v=16";
 
 const PRO_MAKERS = [
   { id: "colorforge", ico: "🎨", en: "ColorForge 4C", es: "ColorForge 4C" },
@@ -34,6 +34,7 @@ export function createProLabController({
   const modal = document.getElementById("pro-modal");
   const btnClose = document.getElementById("btn-close-pro");
   const bodyEl = document.getElementById("pro-modal-body");
+  const cadFullscreenRoot = document.getElementById("cad-fullscreen-root");
   const mainTabs = Array.from(document.querySelectorAll("[data-pro-section]"));
 
   const isEs = () => getLang() === "es";
@@ -41,7 +42,7 @@ export function createProLabController({
 
   // Estado persistente durante la sesión
   const ps = {
-    section: "cad", // "cad" | "engineering" | "slicer" | "workshop"
+    section: "engineering", // "cad" (abre pantalla completa) | "engineering" | "slicer" | "workshop"
     maker: "colorforge",
 
     // 1. ColorForge
@@ -135,11 +136,34 @@ export function createProLabController({
     getSpoolColors,
     setBusy,
     showToast,
+    onExitToMia: () => closeCadFullscreen(),
+    onOpenProLab: () => {
+      closeCadFullscreen();
+      open("engineering");
+    },
     onSendToMiaSlicer: async (summary) => {
+      closeCadFullscreen();
       close();
       await onModelLoaded(summary);
     },
   });
+
+  function openCadFullscreen() {
+    close();
+    if (!cadFullscreenRoot) return;
+    cadFullscreenRoot.classList.remove("hidden");
+    document.body.classList.add("cad-fs-active");
+    cadStudio.mount(cadFullscreenRoot);
+  }
+
+  function closeCadFullscreen() {
+    cadStudio.unmount();
+    if (cadFullscreenRoot) {
+      cadFullscreenRoot.classList.add("hidden");
+      cadFullscreenRoot.innerHTML = "";
+    }
+    document.body.classList.remove("cad-fs-active");
+  }
 
   function stopCamTimer() {
     if (camTimer) {
@@ -188,7 +212,8 @@ export function createProLabController({
     bodyEl.scrollTop = 0;
 
     if (ps.section === "cad") {
-      cadStudio.mount(bodyEl);
+      openCadFullscreen();
+      return;
     } else if (ps.section === "engineering") {
       renderEngineeringTab();
     } else if (ps.section === "slicer") {
@@ -1379,20 +1404,28 @@ export function createProLabController({
   // Eventos globales del modal
   mainTabs.forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (btn.dataset.proSection === "cad") {
+        openCadFullscreen();
+        return;
+      }
       ps.section = btn.dataset.proSection;
       render();
     });
   });
 
   function open(section = null) {
+    if (section === "cad") {
+      openCadFullscreen();
+      return;
+    }
     if (section) ps.section = section;
+    if (ps.section === "cad") ps.section = "engineering";
     modal.classList.remove("hidden");
     render();
   }
 
   function close() {
     stopCamTimer();
-    cadStudio.unmount();
     modal.classList.add("hidden");
   }
 
@@ -1404,9 +1437,14 @@ export function createProLabController({
   return {
     open,
     close,
+    openCadFullscreen,
+    closeCadFullscreen,
     getActivePauseConfig,
     refreshLanguage: () => {
       if (!modal.classList.contains("hidden")) render();
+      if (cadFullscreenRoot && !cadFullscreenRoot.classList.contains("hidden")) {
+        cadStudio.mount(cadFullscreenRoot);
+      }
     },
   };
 }

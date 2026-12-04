@@ -41,7 +41,7 @@ import {
   sampleArcPoints,
   solveSketchGraph,
   trimLineAtCursor,
-} from "./cad_sketch_solver.js?v=15";
+} from "./cad_sketch_solver.js?v=16";
 
 const CONSTRAINT_META = {
   coincident: { ico: "✕", es: "Coincidente", en: "Coincident" },

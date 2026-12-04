@@ -867,9 +867,23 @@ def build_cad_model(
     Compila el árbol paramétrico de características CAD (JOIN / CUT / INTERSECT) en una malla
     3D 100% cerrada (.3mf multicolor) y devuelve el LoadedModel + métricas exactas en mm y cm³.
     """
-    active_feats = [f for f in (features or []) if f.get("visible", True) is not False]
+    raw_visible = [f for f in (features or []) if f.get("visible", True) is not False]
+    active_feats = [
+        f for f in raw_visible
+        if not (
+            str(f.get("type", "")).lower() == "sketch_feature"
+            and str(f.get("mode_3d", "extrude")).lower() == "sketch_only"
+        )
+    ]
     join_feats = [f for f in active_feats if str(f.get("op", "join")).lower() == "join"]
     if not join_feats:
+        has_flat_sketch = any(
+            str(f.get("type", "")).lower() == "sketch_feature"
+            and str(f.get("mode_3d", "")).lower() == "sketch_only"
+            for f in raw_visible
+        )
+        if has_flat_sketch:
+            raise ValueError("Tienes un Boceto 2D sin operación 3D. Selecciona un perfil azul y haz clic en Extruir, Revolución, Carcasa o Loft.")
         raise ValueError("Agrega al menos 1 sólido (Join) visible para construir la pieza CAD.")
 
     # Calcular caja envolvente global a partir de los sólidos JOIN

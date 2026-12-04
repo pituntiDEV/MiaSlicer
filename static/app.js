@@ -8,7 +8,7 @@ import {
   formatFolderLabel,
 } from "./i18n.js";
 import { createStudioController } from "./studio.js";
-import { createProLabController } from "./pro.js?v=15";
+import { createProLabController } from "./pro.js?v=16";
 
 // =========================================================================
 // Estado Global de MiaSlicer (Bilingüe EN/ES + Multicolor U1 + Monitor Vivo)
@@ -2663,6 +2663,10 @@ function bindEvents() {
       }
     },
   });
+  const btnCadFs = document.getElementById("btn-cad-fullscreen");
+  if (btnCadFs) {
+    btnCadFs.addEventListener("click", () => proCtrl.openCadFullscreen());
+  }
   if (els.btnProLab) {
     els.btnProLab.addEventListener("click", () => proCtrl.open());
   }

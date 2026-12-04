@@ -10,7 +10,7 @@
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=8" />
   <link rel="icon" type="image/png" sizes="512x512" href="/static/icon.png?v=8" />
   <link rel="manifest" href="/static/manifest.json?v=8" />
-  <link rel="stylesheet" href="/static/styles.css?v=15" />
+  <link rel="stylesheet" href="/static/styles.css?v=16" />
 </head>
 <body>
   <!-- Global Drag & Drop Overlay -->
@@ -64,6 +64,10 @@
         <button id="lang-en" class="lang-btn active" data-lang="en" title="English">EN</button>
         <button id="lang-es" class="lang-btn" data-lang="es" title="Español">ES</button>
       </div>
+
+      <button id="btn-cad-fullscreen" class="btn-cad-switch" data-i18n-title="cadBtnTitle" title="Fullscreen Fusion-style 3D CAD Designer (switch between Mia & CAD)">
+        📐 <span data-i18n="cadBtn">CAD 3D</span>
+      </button>
 
       <button id="btn-pro-lab" class="btn-pro-lab" data-i18n-title="proBtnTitle" title="Advanced Pro Lab (3D Engineering, Slicer Pro, Spools & Live Cam)">
         🔬 <span data-i18n="proBtn">Advanced</span>
@@ -715,12 +719,15 @@
     </div>
   </div>
 
+  <!-- FULLSCREEN FUSION 360 CAD WORKSPACE (1-click toggle with Mia's screen) -->
+  <div id="cad-fullscreen-root" class="cad-fullscreen-root hidden"></div>
+
   <!-- Confetti Overlay -->
   <canvas id="confetti-canvas" class="confetti-canvas hidden"></canvas>
 
   <!-- Floating Toast -->
   <div id="toast" class="toast hidden"></div>
 
-  <script type="module" src="/static/app.js?v=15"></script>
+  <script type="module" src="/static/app.js?v=16"></script>
 </body>
 </html>

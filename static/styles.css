@@ -5098,6 +5098,7 @@ button, input, textarea {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
+  flex-shrink: 0;
   background: linear-gradient(180deg, #2b3240, #232936);
   color: #f1f5f9;
   border-radius: 12px 12px 4px 4px;
@@ -5246,6 +5247,7 @@ button, input, textarea {
   display: flex;
   align-items: stretch;
   gap: 0;
+  flex-shrink: 0;
   background: linear-gradient(180deg, #f8fafc, #eef2f7);
   border: 1.5px solid #cbd5e1;
   border-radius: 4px 4px 12px 12px;
@@ -5517,6 +5519,7 @@ button, input, textarea {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
   background: #f1f5f9;
   border: 1.5px solid #cbd5e1;
   border-radius: 12px;
@@ -5547,7 +5550,7 @@ button, input, textarea {
 
 .f360-timeline-strip .cad-tree-row {
   flex-shrink: 0;
-  max-width: 230px;
+  max-width: 265px;
   padding: 4px 7px;
   border: 1.5px solid #cbd5e1;
 }
@@ -5745,5 +5748,303 @@ button, input, textarea {
   .f360-palette-nums input,
   .sk-dim-popup input {
     font-size: 16px;
+  }
+}
+
+/* =========================================================================
+   FULLSCREEN FUSION 360 CAD MODE + 1-CLICK MIA SWITCHER + FACE BAR + TIMELINE
+   ========================================================================= */
+.btn-cad-switch {
+  border: 2px solid #93c5fd;
+  background: linear-gradient(135deg, #eff6ff, #dbeafe);
+  color: #1d4ed8;
+  border-radius: 14px;
+  padding: 7px 11px;
+  font-size: 12.5px;
+  font-weight: 900;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.btn-cad-switch:hover {
+  border-color: #2563eb;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.22);
+}
+
+body.cad-fs-active {
+  overflow: hidden;
+}
+
+body.cad-fs-active .toast {
+  bottom: 72px;
+}
+
+.cad-fullscreen-root {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  width: 100vw;
+  height: 100dvh;
+  background: #e9eff7;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 10px;
+  overflow: hidden;
+}
+
+.cad-fullscreen-root.hidden {
+  display: none !important;
+}
+
+.cad-fullscreen-root .f360-shell {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.cad-fullscreen-root .f360-workspace {
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: 200px minmax(0, 1fr) 315px;
+  align-items: stretch;
+}
+
+.cad-fullscreen-root .f360-browser {
+  max-height: none;
+  height: 100%;
+}
+
+.cad-fullscreen-root .cad-viewport-col {
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.cad-fullscreen-root .cad-stage-wrap {
+  flex: 1;
+  height: auto;
+  min-height: 280px;
+}
+
+.cad-fullscreen-root .cad-sidebar-col {
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.cad-fullscreen-root .cad-workspace {
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
+}
+
+.cad-fullscreen-root .sk-canvas-wrap {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 280px;
+}
+
+.cad-fullscreen-root #fusion-sketch-canvas {
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+  aspect-ratio: auto;
+  object-fit: contain;
+}
+
+.f360-mia-switch {
+  border: 2px solid #fda4af;
+  background: linear-gradient(135deg, #fff1f2, #ffe4e6);
+  color: #be123c;
+  border-radius: 9px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 900;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.f360-mia-switch:hover {
+  filter: brightness(1.03);
+  border-color: #fb7185;
+}
+
+/* Barra flotante de acciones al seleccionar una CARA 3D o PERFIL AZUL de Boceto */
+.f360-sel-actions {
+  position: absolute;
+  bottom: 42px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  max-width: calc(100% - 16px);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 2px solid #38bdf8;
+  border-radius: 13px;
+  padding: 6px 9px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.36);
+}
+
+.f360-sel-tag {
+  font-size: 11px;
+  font-weight: 900;
+  color: #7dd3fc;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.f360-sel-actions button {
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: #1e293b;
+  color: #f8fafc;
+  border-radius: 8px;
+  padding: 5px 8px;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.f360-sel-actions button:hover {
+  background: #2563eb;
+  border-color: #60a5fa;
+}
+
+.f360-sel-actions .f360-sel-x {
+  background: transparent;
+  border-color: transparent;
+  color: #94a3b8;
+  padding: 4px 6px;
+}
+
+/* Línea de Tiempo Fusion 360 con Controles de Reproducción y Marcador de Rollback */
+.f360-tl-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: #e2e8f0;
+  border-radius: 9px;
+  padding: 3px 5px;
+  flex-shrink: 0;
+}
+
+.f360-tl-controls button,
+.f360-tl-mini {
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #1e293b;
+  border-radius: 7px;
+  padding: 4px 6px;
+  font-size: 11.5px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.f360-tl-controls button:hover,
+.f360-tl-mini:hover {
+  background: #dbeafe;
+  border-color: #3b82f6;
+}
+
+.f360-tl-counter {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 900;
+  color: #334155;
+  padding: 0 5px;
+}
+
+.f360-tl-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.f360-tl-tile.op-sketch {
+  border-left: 4px solid #3b82f6 !important;
+  background: #eff6ff;
+}
+
+.f360-tl-tile.is-rolled-back {
+  opacity: 0.36;
+  filter: grayscale(0.85);
+  border-style: dashed !important;
+}
+
+.f360-rollback-bar {
+  display: inline-block;
+  width: 5px;
+  height: 30px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #f97316, #2563eb);
+  box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.25);
+  flex-shrink: 0;
+  margin: 0 2px;
+}
+
+@media (max-width: 1020px) {
+  .cad-fullscreen-root {
+    overflow-y: auto;
+    padding: 6px;
+  }
+
+  .cad-fullscreen-root .f360-shell {
+    height: auto;
+  }
+
+  .cad-fullscreen-root .f360-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    flex: none;
+  }
+
+  .cad-fullscreen-root .f360-browser {
+    max-height: 165px;
+    height: auto;
+  }
+
+  .cad-fullscreen-root .cad-stage-wrap {
+    height: 330px;
+    flex: none;
+  }
+
+  .cad-fullscreen-root .cad-sidebar-col {
+    height: auto;
+    overflow: visible;
+  }
+}
+
+@media (max-width: 768px) {
+  .f360-sel-actions {
+    bottom: 8px;
+    padding: 5px 6px;
+    gap: 4px;
+  }
+
+  .f360-sel-actions button {
+    font-size: 10.5px;
+    padding: 4px 6px;
+  }
+
+  .f360-tl-right {
+    width: 100%;
+    justify-content: space-between;
   }
 }
