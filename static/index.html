@@ -8,7 +8,7 @@
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=8" />
   <link rel="icon" type="image/png" sizes="512x512" href="/static/icon.png?v=8" />
   <link rel="manifest" href="/static/manifest.json?v=8" />
-  <link rel="stylesheet" href="/static/styles.css?v=9" />
+  <link rel="stylesheet" href="/static/styles.css?v=10" />
 </head>
 <body>
   <!-- Global Drag & Drop Overlay -->
@@ -46,7 +46,15 @@
 
       <button id="btn-toy-box" class="btn-toy-box" data-i18n-title="btnToyBoxTitle" title="Open My Toy Box album & unlockable stickers">
         <span data-i18n="btnToyBox">🏆 Toy Box</span>
-        <span id="toybox-count-badge" class="toybox-count-pill">0/9</span>
+        <span id="toybox-count-badge" class="toybox-count-pill">0/12</span>
+      </button>
+
+      <button id="btn-tablet-qr" class="btn-tablet-qr" data-i18n="btnTabletQr" data-i18n-title="btnTabletQrTitle" title="Open MiaSlicer on iPad, tablet, or phone via Wi-Fi QR code">
+        📱 Tablet
+      </button>
+
+      <button id="btn-sound-toggle" class="btn-sound-toggle" data-i18n-title="soundOnTitle" title="Fun sounds ON (click to mute)">
+        🔊
       </button>
 
       <!-- Language Toggle (English default + Español) -->
@@ -92,7 +100,7 @@
         <span class="btn-ico">🪄</span>
         <div>
           <strong data-i18n="btnKeychainTitle">Magic 3D Creator Studio</strong>
-          <small data-i18n="btnKeychainSub">Keychains · Draw · Pixel · Cutters · +8!</small>
+          <small data-i18n="btnKeychainSub">22 Makers · Puzzle · Fidget · Draw · +19!</small>
         </div>
       </button>
 
@@ -437,6 +445,25 @@
           <label data-i18n="cfgWarnHoursLabel">⏰ Friendly long-print heads-up after (hours, 0 = off)</label>
           <input id="cfg-warn-hours" type="number" min="0" max="48" step="0.5" value="3" />
         </div>
+        <div class="form-group">
+          <label for="cfg-material" data-i18n="cfgMaterialLabel">🌡️ Filament / Temperature Preset (applies to both printers)</label>
+          <select id="cfg-material" class="cfg-select">
+            <option value="pla" data-i18n="cfgMatPla">PLA Standard (U1: 60°C/215°C · Polaroid: 55°C/200°C)</option>
+            <option value="pla_silk" data-i18n="cfgMatSilk">PLA Silk / Shiny (U1: 60°C/220°C · Polaroid: 55°C/210°C)</option>
+            <option value="petg" data-i18n="cfgMatPetg">PETG Strong (U1: 75°C/240°C · Polaroid: 70°C/230°C)</option>
+            <option value="custom" data-i18n="cfgMatCustom">Custom temperatures</option>
+          </select>
+          <div id="cfg-custom-temps" class="cfg-temps-grid hidden">
+            <label>🔵 U1 Bed (°C)<input id="cfg-u1-bed" type="number" min="25" max="105" value="60" /></label>
+            <label>🔵 U1 Nozzle (°C)<input id="cfg-u1-nozzle" type="number" min="175" max="270" value="215" /></label>
+            <label>🟡 Polaroid Bed (°C)<input id="cfg-pol-bed" type="number" min="25" max="90" value="55" /></label>
+            <label>🟡 Polaroid Nozzle (°C)<input id="cfg-pol-nozzle" type="number" min="175" max="250" value="200" /></label>
+          </div>
+        </div>
+        <label class="st-check-row">
+          <input id="cfg-allow-lan" type="checkbox" checked />
+          <span data-i18n="cfgAllowLanLabel">📱 Allow tablets &amp; phones on home Wi-Fi (QR Code mode)</span>
+        </label>
       </div>
       <div class="parent-footer">
         <button id="btn-discover-wifi" class="btn-soft-action" data-i18n="btnDiscoverWifi">
@@ -584,12 +611,15 @@
     </div>
   </div>
 
-  <!-- MAGIC 3D CREATOR STUDIO MODAL (12 Interactive 3D Makers) -->
+  <!-- MAGIC 3D CREATOR STUDIO MODAL (22 Interactive 3D Makers) -->
   <div id="studio-modal" class="modal-backdrop hidden">
     <div class="modal-card studio-modal-card">
       <div class="studio-modal-head">
-        <h2 data-i18n="studioModalTitle">✨ Magic 3D Creator Studio</h2>
+        <h2 data-i18n="studioModalTitle">✨ Magic 3D Creator Studio (22 Makers)</h2>
         <div class="studio-head-actions">
+          <button id="btn-studio-surprise" type="button" class="btn-surprise" data-i18n="studioSurpriseBtn">
+            🎲 Surprise Me!
+          </button>
           <button id="btn-studio-sync-u1" type="button" class="btn-sync-u1" data-i18n="studioSyncU1Btn">
             🎨 Use my Snapmaker U1 spool colors
           </button>
@@ -626,9 +656,35 @@
     </div>
   </div>
 
+  <!-- TABLET / PHONE WI-FI QR MODAL -->
+  <div id="qr-modal" class="modal-backdrop hidden">
+    <div class="modal-card qr-card">
+      <div class="modal-head">
+        <h2 data-i18n="qrModalTitle">📱 Open on Tablet or Phone</h2>
+        <button id="btn-close-qr" type="button" class="btn-close-x">✕</button>
+      </div>
+      <p class="qr-desc" data-i18n="qrDesc">
+        Scan this QR code with any iPad, tablet, or phone connected to the same home Wi-Fi so Mia can draw with her finger and send prints!
+      </p>
+      <div id="qr-svg-box" class="qr-svg-box"></div>
+      <div class="qr-url-row">
+        <span id="qr-url-text" class="qr-url-pill">http://...</span>
+        <button id="btn-copy-qr-url" type="button" class="btn-soft-action" data-i18n="qrCopyBtn">
+          📋 Copy link
+        </button>
+      </div>
+      <div class="st-tip" data-i18n="qrTip">
+        💡 Keep MiaSlicer open on this laptop. If the page doesn't load, allow Python in Windows Firewall (Private Network).
+      </div>
+    </div>
+  </div>
+
+  <!-- Confetti Overlay -->
+  <canvas id="confetti-canvas" class="confetti-canvas hidden"></canvas>
+
   <!-- Floating Toast -->
   <div id="toast" class="toast hidden"></div>
 
-  <script type="module" src="/static/app.js?v=9"></script>
+  <script type="module" src="/static/app.js?v=10"></script>
 </body>
 </html>

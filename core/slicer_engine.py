@@ -55,6 +55,64 @@ EXT_TO_PAINT_CODE: dict[int, str] = {
 
 DEFAULT_U1_SPOOLS = ["#E72F1D", "#8C9099", "#FFFFFF", "#E65100"]
 
+MATERIAL_PRESETS: dict[str, dict[str, dict[str, int]]] = {
+    "pla": {
+        "snapmaker_u1": {"bed": 60, "nozzle_first": 220, "nozzle": 215},
+        "polaroid": {"bed": 55, "nozzle_first": 205, "nozzle": 200},
+    },
+    "pla_silk": {
+        "snapmaker_u1": {"bed": 60, "nozzle_first": 225, "nozzle": 220},
+        "polaroid": {"bed": 55, "nozzle_first": 215, "nozzle": 210},
+    },
+    "petg": {
+        "snapmaker_u1": {"bed": 75, "nozzle_first": 245, "nozzle": 240},
+        "polaroid": {"bed": 70, "nozzle_first": 235, "nozzle": 230},
+    },
+}
+
+_ALL_BED_TEMP_KEYS = (
+    "cool_plate_temp",
+    "cool_plate_temp_initial_layer",
+    "eng_plate_temp",
+    "eng_plate_temp_initial_layer",
+    "hot_plate_temp",
+    "hot_plate_temp_initial_layer",
+    "textured_plate_temp",
+    "textured_plate_temp_initial_layer",
+    "textured_cool_plate_temp",
+    "textured_cool_plate_temp_initial_layer",
+    "supertack_plate_temp",
+    "supertack_plate_temp_initial_layer",
+)
+
+
+def _apply_filament_temps(
+    fil_data: dict[str, Any],
+    printer_id: str,
+    material_preset: str = "pla",
+    bed_override: int | None = None,
+    nozzle_override: int | None = None,
+) -> dict[str, Any]:
+    out = dict(fil_data)
+    preset_key = material_preset if material_preset in MATERIAL_PRESETS else "pla"
+    p_key = "snapmaker_u1" if printer_id == "snapmaker_u1" else "polaroid"
+    defaults = MATERIAL_PRESETS[preset_key][p_key]
+
+    bed_t = int(bed_override) if (bed_override is not None and 25 <= int(bed_override) <= 105) else defaults["bed"]
+    noz_t = int(nozzle_override) if (nozzle_override is not None and 175 <= int(nozzle_override) <= 270) else defaults["nozzle"]
+    noz_first = (noz_t + 5) if nozzle_override is not None else defaults["nozzle_first"]
+    noz_first = min(275, noz_first)
+
+    for k in _ALL_BED_TEMP_KEYS:
+        out[k] = [str(bed_t)]
+    out["nozzle_temperature"] = [str(noz_t)]
+    out["nozzle_temperature_initial_layer"] = [str(noz_first)]
+    if preset_key == "petg":
+        out["filament_type"] = ["PETG"]
+        out["fan_min_speed"] = ["30"]
+        out["fan_max_speed"] = ["50"]
+    return out
+
 _MODEL_VERTEX_RE = re.compile(
     r'<vertex\b[^>]*?\bx="([^"]+)"[^>]*?\by="([^"]+)"[^>]*?\bz="([^"]+)"'
 )
@@ -474,12 +532,24 @@ def _inject_paint_into_3mf(
 
 
 def _build_u1_filament_jsons(
-    base_fil_path: pathlib.Path, job_dir: pathlib.Path, spool_colors: list[str] | None
+    base_fil_path: pathlib.Path,
+    job_dir: pathlib.Path,
+    spool_colors: list[str] | None,
+    *,
+    material_preset: str = "pla",
+    bed_override: int | None = None,
+    nozzle_override: int | None = None,
 ) -> list[pathlib.Path]:
     colors = list(spool_colors or DEFAULT_U1_SPOOLS)
     while len(colors) < 4:
         colors.append(DEFAULT_U1_SPOOLS[len(colors)])
-    base_data = json.loads(base_fil_path.read_text(encoding="utf-8"))
+    base_data = _apply_filament_temps(
+        json.loads(base_fil_path.read_text(encoding="utf-8")),
+        "snapmaker_u1",
+        material_preset=material_preset,
+        bed_override=bed_override,
+        nozzle_override=nozzle_override,
+    )
     out_paths: list[pathlib.Path] = []
     for idx in range(4):
         d = dict(base_data)
@@ -510,6 +580,9 @@ def slice_loaded_model(
     spool_colors: list[str] | None = None,
     slot_to_spool: dict[str, int] | None = None,
     painted_slots_rle: list[list[int]] | None = None,
+    material_preset: str = "pla",
+    bed_temp_override: int | None = None,
+    nozzle_temp_override: int | None = None,
 ) -> dict[str, Any]:
     """
     Transforma, exporta a STL o 3MF pintado (para Snapmaker U1 multicolor),
@@ -562,7 +635,14 @@ def slice_loaded_model(
         is_multicolor_slice = len(used_spools_list) >= 2
         needs_3mf_paint = is_multicolor_slice or (used_spools_list != [1])
 
-        u1_fil_paths = _build_u1_filament_jsons(base_fil_json, job_dir, spool_colors)
+        u1_fil_paths = _build_u1_filament_jsons(
+            base_fil_json,
+            job_dir,
+            spool_colors,
+            material_preset=material_preset,
+            bed_override=bed_temp_override,
+            nozzle_override=nozzle_temp_override,
+        )
         filaments_arg = ";".join(str(p) for p in u1_fil_paths)
 
         job_process_json = _build_kid_process_json(
@@ -606,7 +686,16 @@ def slice_loaded_model(
     else:
         machine_json = PROFILES_DIR / "polaroid_machine.json"
         base_process_json = PROFILES_DIR / "polaroid_process.json"
-        filament_json = PROFILES_DIR / "polaroid_filament.json"
+        base_pol_fil = PROFILES_DIR / "polaroid_filament.json"
+        pol_data = _apply_filament_temps(
+            json.loads(base_pol_fil.read_text(encoding="utf-8")),
+            "polaroid",
+            material_preset=material_preset,
+            bed_override=bed_temp_override,
+            nozzle_override=nozzle_temp_override,
+        )
+        filament_json = job_dir / "polaroid_fil.json"
+        filament_json.write_text(json.dumps(pol_data, indent=2, ensure_ascii=False), encoding="utf-8")
         filaments_arg = str(filament_json)
         printer_tag = "Polaroid"
         job_process_json = _build_kid_process_json(

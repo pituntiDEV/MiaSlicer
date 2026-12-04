@@ -155,11 +155,26 @@ const els = {
   cfgU1Key: $("cfg-u1-key"),
   cfgFolders: $("cfg-folders"),
   cfgWarnHours: $("cfg-warn-hours"),
+  cfgMaterial: $("cfg-material"),
+  cfgCustomTemps: $("cfg-custom-temps"),
+  cfgU1Bed: $("cfg-u1-bed"),
+  cfgU1Nozzle: $("cfg-u1-nozzle"),
+  cfgPolBed: $("cfg-pol-bed"),
+  cfgPolNozzle: $("cfg-pol-nozzle"),
+  cfgAllowLan: $("cfg-allow-lan"),
   btnDiscoverWifi: $("btn-discover-wifi"),
   btnOpenOrca: $("btn-open-orca"),
   btnSaveConfig: $("btn-save-config"),
   btnToyBox: $("btn-toy-box"),
   toyboxCountBadge: $("toybox-count-badge"),
+  btnTabletQr: $("btn-tablet-qr"),
+  btnSoundToggle: $("btn-sound-toggle"),
+  qrModal: $("qr-modal"),
+  btnCloseQr: $("btn-close-qr"),
+  qrSvgBox: $("qr-svg-box"),
+  qrUrlText: $("qr-url-text"),
+  btnCopyQrUrl: $("btn-copy-qr-url"),
+  confettiCanvas: $("confetti-canvas"),
   btnOpenKeychain: $("btn-open-keychain"),
   toyboxModal: $("toybox-modal"),
   btnCloseToybox: $("btn-close-toybox"),
@@ -334,6 +349,7 @@ async function setLanguage(lang, persist = true) {
   }
 
   updateStatusPill();
+  updateSoundButton();
   renderLiveMonitor();
   renderSavedFilesList();
   if (studioCtrl) {
@@ -1385,10 +1401,31 @@ function renderRecentList() {
   }
 }
 
+const _wasPrintingByPrinter = { polaroid: false, snapmaker_u1: false };
 async function refreshPrintersStatus() {
   try {
     const data = await apiJson(`/api/printers/status?lang=${state.lang}`);
-    state.printersStatus = data.printers || {};
+    const nextPrinters = data.printers || {};
+    for (const pid of ["polaroid", "snapmaker_u1"]) {
+      const info = nextPrinters[pid];
+      const isNowActive = Boolean(info && info.live && info.live.active);
+      if (_wasPrintingByPrinter[pid] && info && info.online && !isNowActive) {
+        const stLow = String(info.state || "").toLowerCase();
+        if (stLow !== "cancelled" && stLow !== "cancelling") {
+          playChime("fanfare");
+          launchConfetti(110);
+          const pName = pid === "snapmaker_u1" ? "Snapmaker U1" : "Polaroid";
+          showToast(
+            state.lang === "es"
+              ? `🎉 ¡Tu ${pName} terminó de imprimir!`
+              : `🎉 Your ${pName} finished printing!`,
+            6000
+          );
+        }
+      }
+      _wasPrintingByPrinter[pid] = isNowActive;
+    }
+    state.printersStatus = nextPrinters;
     state.usbDrives = data.usb_drives || [];
 
     // Sincronizar automáticamente los 4 colores reales cargados en la Snapmaker U1
@@ -1756,7 +1793,9 @@ function renderToyBoxModal() {
     card.className = "tb-item-card";
     const kindIconMap = {
       keychain: "🏷️", doodle: "🎨", pixel: "👾", cutter: "🍪", bookmark: "📚",
-      sign: "🚪", pencil: "✏️", ruler: "📐", stamp: "🖼️", beads: "📿", medal: "🏅", charm: "👟",
+      sign: "🚪", pencil: "✏️", ruler: "📐", stamp: "🖋️", beads: "📿", medal: "🏅", charm: "👟",
+      puzzle: "🧩", fidget: "🌀", caketopper: "🎂", tictactoe: "🎮", lithophane: "📸",
+      trinketbox: "🏺", photoframe: "🖼️", phonestand: "📱", pettag: "🐾", hair_glasses: "🎀",
     };
     const kindIco = kindIconMap[it.creator_kind] || (it.is_keychain ? "🏷️" : "");
 
@@ -1816,6 +1855,105 @@ function renderToyBoxModal() {
 }
 
 let studioCtrl = null;
+
+// =========================================================================
+// Sonidos Amigables (Web Audio API) & Confeti Animado
+// =========================================================================
+let soundEnabled = true;
+try {
+  if (localStorage.getItem("miaslicer_sound") === "0") soundEnabled = false;
+} catch {}
+
+let _audioCtx = null;
+function playChime(kind = "magic") {
+  if (!soundEnabled) return;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!_audioCtx) _audioCtx = new AC();
+    if (_audioCtx.state === "suspended") _audioCtx.resume();
+    const now = _audioCtx.currentTime;
+    const seqs = {
+      magic:   [523.25, 659.25, 783.99, 1046.5],
+      ready:   [587.33, 739.99, 880.0, 1174.66],
+      badge:   [523.25, 659.25, 783.99, 1046.5, 1318.5],
+      fanfare: [523.25, 659.25, 783.99, 1046.5, 987.77, 1046.5],
+    };
+    const notes = seqs[kind] || seqs.magic;
+    notes.forEach((freq, idx) => {
+      const osc = _audioCtx.createOscillator();
+      const gain = _audioCtx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, now + idx * 0.085);
+      gain.gain.setValueAtTime(0.001, now + idx * 0.085);
+      gain.gain.exponentialRampToValueAtTime(0.11, now + idx * 0.085 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + idx * 0.085 + 0.24);
+      osc.connect(gain);
+      gain.connect(_audioCtx.destination);
+      osc.start(now + idx * 0.085);
+      osc.stop(now + idx * 0.085 + 0.26);
+    });
+  } catch {}
+}
+
+let _confettiRaf = 0;
+function launchConfetti(count = 72) {
+  const canvas = els.confettiCanvas;
+  if (!canvas) return;
+  cancelAnimationFrame(_confettiRaf);
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+  canvas.classList.remove("hidden");
+  const ctx = canvas.getContext("2d");
+  const colors = ["#FF5D8F", "#2EC4B6", "#FFB703", "#845EF7", "#4EA8DE", "#52B788", "#FF8FA3"];
+  const parts = Array.from({ length: count }, () => ({
+    x: canvas.width * (0.2 + Math.random() * 0.6),
+    y: canvas.height * 0.25 + (Math.random() - 0.5) * 60,
+    vx: (Math.random() - 0.5) * 14,
+    vy: -Math.random() * 11 - 4,
+    size: 6 + Math.random() * 7,
+    rot: Math.random() * Math.PI * 2,
+    vrot: (Math.random() - 0.5) * 0.28,
+    col: colors[Math.floor(Math.random() * colors.length)],
+    life: 1.0,
+  }));
+
+  function frame() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    let alive = 0;
+    for (const p of parts) {
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vy += 0.36;
+      p.vx *= 0.99;
+      p.rot += p.vrot;
+      p.life -= 0.013;
+      if (p.life > 0 && p.y < canvas.height + 30) {
+        alive++;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, p.life));
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.col;
+        ctx.fillRect(-p.size * 0.5, -p.size * 0.35, p.size, p.size * 0.7);
+        ctx.restore();
+      }
+    }
+    if (alive > 0) {
+      _confettiRaf = requestAnimationFrame(frame);
+    } else {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      canvas.classList.add("hidden");
+    }
+  }
+  _confettiRaf = requestAnimationFrame(frame);
+}
+
+function updateSoundButton() {
+  if (!els.btnSoundToggle) return;
+  els.btnSoundToggle.textContent = soundEnabled ? "🔊" : "🔇";
+  els.btnSoundToggle.title = t(soundEnabled ? "soundOnTitle" : "soundOffTitle");
+}
 
 function applyModelSummary(summary, isNewModel = false) {
   state.loadedModel = summary;
@@ -2105,11 +2243,17 @@ async function runSlice() {
       const newly = res.toy_box_update.newly_unlocked || [];
       if (newly.length > 0) {
         const b = newly[0];
+        playChime("badge");
+        launchConfetti(96);
         showToast(t("toastNewBadge", { icon: b.icon, title: b.title }), 4800);
       } else {
+        playChime("ready");
+        launchConfetti(56);
         showToast(t("toastSliced"));
       }
     } else {
+      playChime("ready");
+      launchConfetti(56);
       showToast(t("toastSliced"));
     }
   } catch (err) {
@@ -2420,7 +2564,7 @@ function bindEvents() {
     });
   });
 
-  // Taller Mágico 3D (12 Creadores: Llaveros Pro, Dibujo 3D, Pixel Art, Cortadores, etc.)
+  // Taller Mágico 3D (22 Creadores: Llaveros Pro, Dibujo 3D, Pixel Art, Puzzle, Fidget, etc.)
   studioCtrl = createStudioController({
     apiJson,
     t,
@@ -2432,12 +2576,53 @@ function bindEvents() {
     onModelCreated: async (summary) => {
       applyModelSummary(summary, true);
       await loadPreviewStl(summary.preview_url, false);
+      playChime("magic");
+      launchConfetti(52);
     },
   });
   els.btnOpenKeychain.addEventListener("click", () => studioCtrl.open());
   document.querySelectorAll("[data-open-studio]").forEach((btn) => {
     btn.addEventListener("click", () => studioCtrl.open(btn.dataset.openStudio));
   });
+
+  // Botón de Sonidos (🔊/🔇)
+  updateSoundButton();
+  if (els.btnSoundToggle) {
+    els.btnSoundToggle.addEventListener("click", () => {
+      soundEnabled = !soundEnabled;
+      try { localStorage.setItem("miaslicer_sound", soundEnabled ? "1" : "0"); } catch {}
+      updateSoundButton();
+      if (soundEnabled) playChime("magic");
+    });
+  }
+
+  // Modal Código QR para Tablet / Celular en Wi-Fi
+  if (els.btnTabletQr && els.qrModal) {
+    els.btnTabletQr.addEventListener("click", async () => {
+      els.qrModal.classList.remove("hidden");
+      els.qrSvgBox.innerHTML = '<span style="font-size:28px">⏳</span>';
+      try {
+        const info = await apiJson("/api/lan-qr");
+        els.qrSvgBox.innerHTML = info.qr_svg || "";
+        els.qrUrlText.textContent = info.url || "";
+      } catch (err) {
+        els.qrSvgBox.textContent = err.message;
+      }
+    });
+    els.btnCloseQr.addEventListener("click", () => els.qrModal.classList.add("hidden"));
+    els.qrModal.addEventListener("click", (e) => {
+      if (e.target === els.qrModal) els.qrModal.classList.add("hidden");
+    });
+    els.btnCopyQrUrl.addEventListener("click", async () => {
+      const txt = els.qrUrlText.textContent || "";
+      try {
+        await navigator.clipboard.writeText(txt);
+        showToast(t("qrCopiedToast"), 2200);
+      } catch {
+        showToast(txt, 3000);
+      }
+    });
+  }
 
   // Mi Caja de Juguetes & Medallas
   els.btnToyBox.addEventListener("click", async () => {
@@ -2503,6 +2688,14 @@ function bindEvents() {
   });
 
   // Modal Ajustes de Papá
+  function syncCustomTempsVisibility() {
+    if (!els.cfgMaterial || !els.cfgCustomTemps) return;
+    els.cfgCustomTemps.classList.toggle("hidden", els.cfgMaterial.value !== "custom");
+  }
+  if (els.cfgMaterial) {
+    els.cfgMaterial.addEventListener("change", syncCustomTempsVisibility);
+  }
+
   els.btnParentSettings.addEventListener("click", () => {
     if (state.config) {
       els.cfgPolaroidUrl.value = (state.config.polaroid && state.config.polaroid.url) || "";
@@ -2515,6 +2708,13 @@ function bindEvents() {
           ? state.config.long_print_warn_hours
           : 3
       );
+      if (els.cfgMaterial) els.cfgMaterial.value = state.config.material_preset || "pla";
+      if (els.cfgU1Bed) els.cfgU1Bed.value = String(state.config.u1_bed_temp ?? 60);
+      if (els.cfgU1Nozzle) els.cfgU1Nozzle.value = String(state.config.u1_nozzle_temp ?? 215);
+      if (els.cfgPolBed) els.cfgPolBed.value = String(state.config.polaroid_bed_temp ?? 55);
+      if (els.cfgPolNozzle) els.cfgPolNozzle.value = String(state.config.polaroid_nozzle_temp ?? 200);
+      if (els.cfgAllowLan) els.cfgAllowLan.checked = state.config.allow_lan !== false;
+      syncCustomTempsVisibility();
     }
     els.parentModal.classList.remove("hidden");
   });
@@ -2527,6 +2727,12 @@ function bindEvents() {
         language: state.lang,
         default_printer: state.printerId,
         long_print_warn_hours: Math.max(0, Number(els.cfgWarnHours.value) || 0),
+        material_preset: els.cfgMaterial ? els.cfgMaterial.value : "pla",
+        u1_bed_temp: els.cfgU1Bed ? Number(els.cfgU1Bed.value) || 60 : 60,
+        u1_nozzle_temp: els.cfgU1Nozzle ? Number(els.cfgU1Nozzle.value) || 215 : 215,
+        polaroid_bed_temp: els.cfgPolBed ? Number(els.cfgPolBed.value) || 55 : 55,
+        polaroid_nozzle_temp: els.cfgPolNozzle ? Number(els.cfgPolNozzle.value) || 200 : 200,
+        allow_lan: els.cfgAllowLan ? Boolean(els.cfgAllowLan.checked) : true,
         polaroid: {
           url: els.cfgPolaroidUrl.value.trim(),
           api_key: els.cfgPolaroidKey.value.trim(),

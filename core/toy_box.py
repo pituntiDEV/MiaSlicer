@@ -96,6 +96,30 @@ BADGE_DEFS: list[dict[str, str]] = [
         "desc_en": "Try 3 different Magic Studio creators",
         "desc_es": "Prueba 3 creadores del Taller Mágico",
     },
+    {
+        "id": "puzzle_pro",
+        "icon": "🧩",
+        "title_en": "Game & Puzzle Pro",
+        "title_es": "Maestra de Juegos",
+        "desc_en": "Make a 3D Puzzle or Tic-Tac-Toe game",
+        "desc_es": "Crea un Rompecabezas 3D o Juego de Gato",
+    },
+    {
+        "id": "photo_magician",
+        "icon": "📸",
+        "title_en": "Gift Magician",
+        "title_es": "Maga de Regalos",
+        "desc_en": "Create a Lithophane, Photo Frame, or Treasure Box",
+        "desc_es": "Crea una Litofanía, Marco de Foto o Cajita",
+    },
+    {
+        "id": "party_designer",
+        "icon": "🎂",
+        "title_en": "Party & Style Star",
+        "title_es": "Estrella de Fiestas",
+        "desc_en": "Make a Cake Topper, Fidget, Glasses, Clip, or Pet Tag",
+        "desc_es": "Crea un Adorno de Pastel, Fidget, Lentes, Broche o Plaquita",
+    },
 ]
 
 
@@ -146,6 +170,12 @@ def _evaluate_badges(items: list[dict[str, Any]], already_unlocked: list[str]) -
             unlocked.add("doodle_artist")
         if ck in ("cutter", "stamp", "bookmark", "beads", "pencil", "ruler", "charm", "medal", "sign"):
             unlocked.add("craft_chef")
+        if ck in ("puzzle", "tictactoe"):
+            unlocked.add("puzzle_pro")
+        if ck in ("lithophane", "photoframe", "trinketbox"):
+            unlocked.add("photo_magician")
+        if ck in ("caketopper", "fidget", "hair_glasses", "pettag", "phonestand"):
+            unlocked.add("party_designer")
     if len(studio_kinds) >= 3:
         unlocked.add("studio_inventor")
     return [b["id"] for b in BADGE_DEFS if b["id"] in unlocked]

@@ -17,6 +17,12 @@
     "#FFFFFF",
     "#E65100"
   ],
+  "material_preset": "pla",
+  "u1_bed_temp": 60,
+  "u1_nozzle_temp": 215,
+  "polaroid_bed_temp": 55,
+  "polaroid_nozzle_temp": 200,
+  "allow_lan": true,
   "watch_folders": [
     "%USERPROFILE%\\Downloads"
   ],

@@ -52,7 +52,14 @@ from core.printer_client import (
     scan_recent_models,
     send_gcode_wifi,
 )
-from core.slicer_engine import READY_DIR, WORKSPACE_DIR, find_orca_exe, slice_loaded_model
+from core.qr_maker import generate_qr_svg, get_lan_ipv4
+from core.slicer_engine import (
+    MATERIAL_PRESETS,
+    READY_DIR,
+    WORKSPACE_DIR,
+    find_orca_exe,
+    slice_loaded_model,
+)
 from core.toy_box import (
     TOY_BOX_THUMBS_DIR,
     delete_toy_box_item,
@@ -82,6 +89,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
     "polaroid_spool_color": "#FF6B9D",
     "u1_custom_spools": ["#E72F1D", "#8C9099", "#FFFFFF", "#E65100"],
+    "material_preset": "pla",
+    "u1_bed_temp": 60,
+    "u1_nozzle_temp": 215,
+    "polaroid_bed_temp": 55,
+    "polaroid_nozzle_temp": 200,
+    "allow_lan": True,
     "watch_folders": [
         r"%USERPROFILE%\Downloads",
     ],
@@ -107,6 +120,8 @@ class AppState:
         self.model: LoadedModel | None = None
         self.preview_version: int = 0
         self.last_slice: dict[str, Any] | None = None
+        self.active_port: int = 8420
+        self.lan_enabled: bool = True
         self.lock = threading.Lock()
 
 
@@ -152,6 +167,21 @@ def save_config(new_cfg: dict[str, Any]) -> dict[str, Any]:
             cfg["long_print_warn_hours"] = round(max(0.0, min(48.0, wh)), 1)
         except (TypeError, ValueError):
             pass
+    if new_cfg.get("material_preset") in ("pla", "pla_silk", "petg", "custom"):
+        cfg["material_preset"] = new_cfg["material_preset"]
+    for tkey, lo, hi in (
+        ("u1_bed_temp", 25, 105),
+        ("u1_nozzle_temp", 175, 270),
+        ("polaroid_bed_temp", 25, 90),
+        ("polaroid_nozzle_temp", 175, 250),
+    ):
+        if tkey in new_cfg:
+            try:
+                cfg[tkey] = max(lo, min(hi, int(round(float(new_cfg[tkey])))))
+            except (TypeError, ValueError):
+                pass
+    if "allow_lan" in new_cfg:
+        cfg["allow_lan"] = bool(new_cfg["allow_lan"])
     if isinstance(new_cfg.get("orca_exe"), str) and new_cfg["orca_exe"].strip():
         cfg["orca_exe"] = new_cfg["orca_exe"].strip()
     CONFIG_PATH.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -437,6 +467,25 @@ async def asgi_app(scope: dict[str, Any], receive, send) -> None:
             return
 
         # ---- API de Configuración y Descubrimiento ----
+        if method == "GET" and path == "/api/lan-qr":
+            lan_ip = await asyncio.to_thread(get_lan_ipv4)
+            port = STATE.active_port or int(load_config().get("port", 8420))
+            lan_url = f"http://{lan_ip}:{port}"
+            qr_svg = generate_qr_svg(lan_url)
+            await _send_json(
+                send,
+                200,
+                {
+                    "ok": True,
+                    "ip": lan_ip,
+                    "port": port,
+                    "url": lan_url,
+                    "lan_enabled": STATE.lan_enabled,
+                    "qr_svg": qr_svg,
+                },
+            )
+            return
+
         if method == "GET" and path == "/api/config":
             cfg = load_config()
             lang = _resolve_lang(None, query_params, cfg)
@@ -447,6 +496,7 @@ async def asgi_app(scope: dict[str, Any], receive, send) -> None:
                     "app": "MiaSlicer",
                     "config": cfg,
                     "beds": PRINTER_BEDS,
+                    "material_presets": MATERIAL_PRESETS,
                     "usb_drives": await asyncio.to_thread(list_usb_drives, lang),
                 },
             )
@@ -845,10 +895,21 @@ async def asgi_app(scope: dict[str, Any], receive, send) -> None:
                         )
                     model = STATE.model
                 copies_n = max(1, min(4, int(payload.get("copies", 1) or 1)))
+                pid = str(payload.get("printer_id", "polaroid"))
+                mat_preset = str(cfg.get("material_preset", "pla") or "pla")
+                bed_ovr = None
+                noz_ovr = None
+                if mat_preset == "custom":
+                    if pid == "snapmaker_u1":
+                        bed_ovr = cfg.get("u1_bed_temp")
+                        noz_ovr = cfg.get("u1_nozzle_temp")
+                    else:
+                        bed_ovr = cfg.get("polaroid_bed_temp")
+                        noz_ovr = cfg.get("polaroid_nozzle_temp")
                 res = slice_loaded_model(
                     model,
                     piece_id=str(payload.get("piece_id", "piece_1")),
-                    printer_id=str(payload.get("printer_id", "polaroid")),
+                    printer_id=pid,
                     scale_pct=float(payload.get("scale_pct", 100.0)),
                     rot_z_deg=int(payload.get("rot_z_deg", 0)),
                     flip_step=int(payload.get("flip_step", 0)),
@@ -861,6 +922,9 @@ async def asgi_app(scope: dict[str, Any], receive, send) -> None:
                     spool_colors=payload.get("spool_colors") or cfg.get("u1_custom_spools"),
                     slot_to_spool=payload.get("slot_to_spool"),
                     painted_slots_rle=payload.get("painted_slots_rle"),
+                    material_preset=mat_preset,
+                    bed_temp_override=bed_ovr,
+                    nozzle_temp_override=noz_ovr,
                 )
                 STATE.last_slice = res
                 res["usb_drives"] = list_usb_drives(lang=lang)
@@ -1074,30 +1138,36 @@ def _launch_browser_when_ready(host: str, port: int) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="MiaSlicer — Slicer 3D infantil")
-    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--host", default="")
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
 
     cfg = load_config()
     preferred_port = args.port or int(cfg.get("port", 8420))
+    allow_lan = bool(cfg.get("allow_lan", True))
+    bind_host = args.host or ("0.0.0.0" if allow_lan else "127.0.0.1")
+    local_host = "127.0.0.1" if bind_host in ("0.0.0.0", "::", "") else bind_host
 
-    if _is_already_running(args.host, preferred_port):
+    if _is_already_running(local_host, preferred_port):
         if not args.no_browser:
-            _open_app_window(f"http://{args.host}:{preferred_port}")
-        print(f"MiaSlicer ya está abierto en http://{args.host}:{preferred_port}")
+            _open_app_window(f"http://{local_host}:{preferred_port}")
+        print(f"MiaSlicer ya está abierto en http://{local_host}:{preferred_port}")
         return
 
-    port = _pick_free_port(args.host, preferred_port)
+    port = _pick_free_port(local_host, preferred_port)
+    STATE.active_port = port
+    STATE.lan_enabled = bind_host == "0.0.0.0"
     ensure_profiles()
 
     if not args.no_browser:
         threading.Thread(
-            target=_launch_browser_when_ready, args=(args.host, port), daemon=True
+            target=_launch_browser_when_ready, args=(local_host, port), daemon=True
         ).start()
 
-    print(f"=== MiaSlicer listo en http://{args.host}:{port} ===")
-    uvicorn.run(asgi_app, host=args.host, port=port, log_level="warning")
+    lan_ip = get_lan_ipv4() if STATE.lan_enabled else local_host
+    print(f"=== MiaSlicer listo en http://{local_host}:{port} (Tablet/Wi-Fi: http://{lan_ip}:{port}) ===")
+    uvicorn.run(asgi_app, host=bind_host, port=port, log_level="warning")
 
 
 if __name__ == "__main__":

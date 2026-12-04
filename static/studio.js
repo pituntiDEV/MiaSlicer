@@ -17,18 +17,28 @@
  */
 
 const TABS = [
-  { id: "keychain", ico: "🏷️", titleKey: "stTabKeychain", subKey: "stTabKeychainSub" },
-  { id: "doodle",   ico: "🎨", titleKey: "stTabDoodle",   subKey: "stTabDoodleSub" },
-  { id: "pixel",    ico: "👾", titleKey: "stTabPixel",    subKey: "stTabPixelSub" },
-  { id: "cutter",   ico: "🍪", titleKey: "stTabCutter",   subKey: "stTabCutterSub" },
-  { id: "bookmark", ico: "📚", titleKey: "stTabBookmark", subKey: "stTabBookmarkSub" },
-  { id: "sign",     ico: "🚪", titleKey: "stTabSign",     subKey: "stTabSignSub" },
-  { id: "pencil",   ico: "✏️", titleKey: "stTabPencil",   subKey: "stTabPencilSub" },
-  { id: "ruler",    ico: "📐", titleKey: "stTabRuler",    subKey: "stTabRulerSub" },
-  { id: "stamp",    ico: "🖼️", titleKey: "stTabStamp",    subKey: "stTabStampSub" },
-  { id: "beads",    ico: "📿", titleKey: "stTabBeads",    subKey: "stTabBeadsSub" },
-  { id: "medal",    ico: "🏅", titleKey: "stTabMedal",    subKey: "stTabMedalSub" },
-  { id: "charm",    ico: "👟", titleKey: "stTabCharm",    subKey: "stTabCharmSub" },
+  { id: "keychain",    ico: "🏷️", titleKey: "stTabKeychain", subKey: "stTabKeychainSub" },
+  { id: "doodle",      ico: "🎨", titleKey: "stTabDoodle",   subKey: "stTabDoodleSub" },
+  { id: "pixel",       ico: "👾", titleKey: "stTabPixel",    subKey: "stTabPixelSub" },
+  { id: "puzzle",      ico: "🧩", titleKey: "stTabPuzzle",   subKey: "stTabPuzzleSub" },
+  { id: "fidget",      ico: "🌀", titleKey: "stTabFidget",   subKey: "stTabFidgetSub" },
+  { id: "cutter",      ico: "🍪", titleKey: "stTabCutter",   subKey: "stTabCutterSub" },
+  { id: "caketopper",  ico: "🎂", titleKey: "stTabCake",     subKey: "stTabCakeSub" },
+  { id: "tictactoe",   ico: "🎮", titleKey: "stTabTtt",      subKey: "stTabTttSub" },
+  { id: "bookmark",    ico: "📚", titleKey: "stTabBookmark", subKey: "stTabBookmarkSub" },
+  { id: "sign",        ico: "🚪", titleKey: "stTabSign",     subKey: "stTabSignSub" },
+  { id: "trinketbox",  ico: "🏺", titleKey: "stTabBox",      subKey: "stTabBoxSub" },
+  { id: "photoframe",  ico: "🖼️", titleKey: "stTabFrame",    subKey: "stTabFrameSub" },
+  { id: "lithophane",  ico: "📸", titleKey: "stTabLitho",    subKey: "stTabLithoSub" },
+  { id: "phonestand",  ico: "📱", titleKey: "stTabStand",    subKey: "stTabStandSub" },
+  { id: "pencil",      ico: "✏️", titleKey: "stTabPencil",   subKey: "stTabPencilSub" },
+  { id: "ruler",       ico: "📐", titleKey: "stTabRuler",    subKey: "stTabRulerSub" },
+  { id: "stamp",       ico: "🖋️", titleKey: "stTabStamp",    subKey: "stTabStampSub" },
+  { id: "beads",       ico: "📿", titleKey: "stTabBeads",    subKey: "stTabBeadsSub" },
+  { id: "medal",       ico: "🏅", titleKey: "stTabMedal",    subKey: "stTabMedalSub" },
+  { id: "charm",       ico: "👟", titleKey: "stTabCharm",    subKey: "stTabCharmSub" },
+  { id: "pettag",      ico: "🐾", titleKey: "stTabPet",      subKey: "stTabPetSub" },
+  { id: "hair_glasses",ico: "🎀", titleKey: "stTabHair",     subKey: "stTabHairSub" },
 ];
 
 const SHAPE_LABELS = {
@@ -37,12 +47,14 @@ const SHAPE_LABELS = {
     cat: "Cat", crown: "Crown", paw: "Paw", rainbow: "Rainbow", bolt: "Bolt",
     flower: "Flower", dino: "Dino", unicorn: "Unicorn", circle: "Circle",
     scallop: "Scallop", hexagon: "Hexagon", cube: "Cube", rect: "Rect", custom: "Draw!",
+    bone: "Bone", fish: "Fish", bow: "Bow", round: "Round",
   },
   es: {
     pill: "Etiqueta", heart: "Corazón", star: "Estrella", cloud: "Nube", butterfly: "Mariposa",
     cat: "Gatito", crown: "Corona", paw: "Huella", rainbow: "Arcoíris", bolt: "Rayo",
     flower: "Flor", dino: "Dino", unicorn: "Unicornio", circle: "Círculo",
     scallop: "Ondeada", hexagon: "Hexágono", cube: "Cubo", rect: "Rectángulo", custom: "¡Dibujar!",
+    bone: "Huesito", fish: "Pez", bow: "Moño", round: "Redondo",
   },
 };
 
@@ -51,6 +63,7 @@ const SHAPE_ICONS = {
   cat: "🐱", crown: "👑", paw: "🐾", rainbow: "🌈", bolt: "⚡",
   flower: "🌸", dino: "🦕", unicorn: "🦄", circle: "⚪",
   scallop: "🌼", hexagon: "⬡", cube: "🧊", rect: "▭", custom: "✏️",
+  bone: "🦴", fish: "🐟", bow: "🎀", round: "⭕",
 };
 
 const MINI_ICONS = [
@@ -188,6 +201,7 @@ export function createStudioController(ctx) {
   const panelEl = document.getElementById("studio-panel");
   const btnClose = document.getElementById("btn-close-studio");
   const btnSyncU1 = document.getElementById("btn-studio-sync-u1");
+  const btnSurprise = document.getElementById("btn-studio-surprise");
   const btnCreate = document.getElementById("btn-studio-create");
 
   let pixelIsPainting = false;
@@ -296,6 +310,81 @@ export function createStudioController(ctx) {
     charmBase: "#2EC4B6",
     charmTextCol: "#FFFFFF",
     charmRim: "#FF5D8F",
+    // 13. 3D Puzzle
+    puzText: "MIA",
+    puzPieces: 4,
+    puzShape: "rect",
+    puzIcon: "star",
+    puzBase: "#FF5D8F",
+    puzTextCol: "#FFFFFF",
+    puzRim: "#FFB703",
+    puzIconCol: "#2EC4B6",
+    // 14. Gyro Fidget
+    fidShape: "heart",
+    fidRings: 4,
+    fidText: "M",
+    fidColors: ["#FF5D8F", "#2EC4B6", "#FFB703", "#845EF7"],
+    // 15. Cake Toppers
+    cakeMode: "cake",
+    cakeLine1: "HAPPY BDAY",
+    cakeLine2: "MIA",
+    cakeIcon: "crown",
+    cakeBase: "#FF5D8F",
+    cakeTextCol: "#FFFFFF",
+    cakeRim: "#FFB703",
+    cakeIconCol: "#2EC4B6",
+    // 16. Tic-Tac-Toe
+    tttP1: "heart",
+    tttP2: "star",
+    tttBoard: "#FFFFFF",
+    tttGrid: "#845EF7",
+    tttP1Col: "#FF5D8F",
+    tttP2Col: "#2EC4B6",
+    // 17. Lithophane
+    lithoTitle: "Magic Photo",
+    lithoStyle: "desk",
+    lithoImgUrl: null,
+    lithoFrame: "#FFFFFF",
+    lithoBorder: "#FFFFFF",
+    // 18. Treasure Box
+    boxText: "MIA",
+    boxShape: "heart",
+    boxIcon: "crown",
+    boxSize: 64,
+    boxCol: "#9B72F2",
+    boxLidCol: "#FF5D8F",
+    boxTextCol: "#FFFFFF",
+    boxAccentCol: "#FFB703",
+    // 19. Photo Frame
+    frameText: "MIA",
+    frameFormat: "instax",
+    frameMount: "desk",
+    frameIcon: "heart",
+    frameBase: "#FF5D8F",
+    frameTextCol: "#FFFFFF",
+    frameRim: "#FFB703",
+    frameIconCol: "#2EC4B6",
+    // 20. Phone Stand
+    standText: "MIA",
+    standTop: "cat",
+    standIcon: "heart",
+    standBase: "#845EF7",
+    standTextCol: "#FFFFFF",
+    standAccent: "#FF5D8F",
+    // 21. Pet Tag
+    petName: "LUNA",
+    petPhone: "",
+    petShape: "bone",
+    petBase: "#2EC4B6",
+    petTextCol: "#FFFFFF",
+    petRim: "#FFB703",
+    // 22. Hair & Glasses
+    hairMode: "hairclip",
+    hairText: "MIA",
+    hairShape: "bow",
+    hairBase: "#FF5D8F",
+    hairAccent: "#FFFFFF",
+    hairRim: "#FFB703",
   };
 
   function shapeLabel(id) {
@@ -323,8 +412,89 @@ export function createStudioController(ctx) {
     st.medalBase = c4; st.medalTextCol = c3; st.medalRim = c1; st.medalAccent = c2;
     st.charmBase = c2; st.charmTextCol = c3; st.charmRim = c1;
     st.cutterHex = c1; st.stampHex = c4;
+    st.puzBase = c1; st.puzTextCol = c3; st.puzRim = c4; st.puzIconCol = c2;
+    st.fidColors = [c1, c2, c4, c3];
+    st.cakeBase = c1; st.cakeTextCol = c3; st.cakeRim = c4; st.cakeIconCol = c2;
+    st.tttBoard = c3; st.tttGrid = c2; st.tttP1Col = c1; st.tttP2Col = c4;
+    st.boxCol = c2; st.boxLidCol = c1; st.boxTextCol = c3; st.boxAccentCol = c4;
+    st.frameBase = c1; st.frameTextCol = c3; st.frameRim = c4; st.frameIconCol = c2;
+    st.standBase = c2; st.standTextCol = c3; st.standAccent = c1;
+    st.petBase = c2; st.petTextCol = c3; st.petRim = c4;
+    st.hairBase = c1; st.hairAccent = c3; st.hairRim = c4;
     renderActivePanel();
     showToast(getLang() === "es" ? "🎨 ¡Colores sincronizados con tu Snapmaker U1!" : "🎨 Synced colors with your Snapmaker U1 spools!", 2200);
+  }
+
+  function pickRand(arr) {
+    return arr[Math.floor(Math.random() * arr.length)];
+  }
+
+  function surpriseMe() {
+    const funPalette = ["#FF5D8F", "#2EC4B6", "#FFB703", "#845EF7", "#4EA8DE", "#52B788", "#FF7F50", "#F72585"];
+    const funTabs = TABS.map((x) => x.id).filter((id) => id !== "lithophane");
+    st.activeTab = pickRand(funTabs);
+
+    const c1 = pickRand(funPalette);
+    const c2 = "#FFFFFF";
+    const c3 = pickRand(funPalette.filter((x) => x !== c1));
+    const c4 = pickRand(funPalette.filter((x) => x !== c1 && x !== c3));
+
+    st.kcShape = pickRand(["pill","heart","star","cloud","butterfly","cat","crown","paw","rainbow","bolt"]);
+    st.kcIcon = pickRand(["heart","star","crown","paw","flower","butterfly","sparkle","none"]);
+    st.kcBase = c1; st.kcTextCol = c2; st.kcRim = c3; st.kcIconCol = c4;
+
+    st.puzShape = pickRand(["rect","heart","circle"]);
+    st.puzPieces = pickRand([4, 6, 9]);
+    st.puzIcon = pickRand(["star","heart","crown","butterfly","flower","rainbow"]);
+    st.puzBase = c1; st.puzTextCol = c2; st.puzRim = c3; st.puzIconCol = c4;
+
+    st.fidShape = pickRand(["circle","heart","star","flower","hexagon"]);
+    st.fidRings = pickRand([3, 4]);
+    st.fidColors = [c1, c3, c4, c2];
+
+    st.cutterShape = pickRand(["heart","star","flower","butterfly","dino","unicorn","paw","cat"]);
+    st.cutterHex = c1; st.stampHex = c3;
+
+    st.cakeMode = pickRand(["cake","cupcake"]);
+    st.cakeIcon = pickRand(["crown","star","heart","butterfly","rainbow"]);
+    st.cakeBase = c1; st.cakeTextCol = c2; st.cakeRim = c3; st.cakeIconCol = c4;
+
+    st.tttP1 = pickRand(["heart","cat","crown","flower"]);
+    st.tttP2 = pickRand(["star","paw","butterfly","bolt"]);
+    st.tttP1Col = c1; st.tttP2Col = c3; st.tttGrid = c4;
+
+    st.bmTop = pickRand(["heart","star","cat","butterfly","crown","cloud","rainbow","paw"]);
+    st.bmBase = c1; st.bmTextCol = c2; st.bmAccent = c3;
+
+    st.boxShape = pickRand(["heart","circle","rect","star","flower"]);
+    st.boxIcon = pickRand(["crown","star","heart","butterfly","flower"]);
+    st.boxCol = c4; st.boxLidCol = c1; st.boxTextCol = c2; st.boxAccentCol = c3;
+
+    st.frameFormat = pickRand(["instax","square"]);
+    st.frameIcon = pickRand(["heart","star","flower","butterfly","paw","crown"]);
+    st.frameBase = c1; st.frameTextCol = c2; st.frameRim = c3; st.frameIconCol = c4;
+
+    st.standTop = pickRand(["cat","heart","crown","cloud","round"]);
+    st.standIcon = pickRand(["heart","star","crown","paw","butterfly"]);
+    st.standBase = c1; st.standTextCol = c2; st.standAccent = c3;
+
+    st.petShape = pickRand(["bone","paw","heart","fish","circle"]);
+    st.petBase = c1; st.petTextCol = c2; st.petRim = c3;
+
+    st.hairMode = pickRand(["hairclip","glasses"]);
+    st.hairShape = st.hairMode === "glasses" ? pickRand(["heart","star","cat"]) : pickRand(["bow","heart","star","butterfly","crown","flower","cat"]);
+    st.hairBase = c1; st.hairAccent = c2; st.hairRim = c3;
+
+    const tplKey = pickRand(["heart","cat","unicorn","sword","rainbow","star"]);
+    st.pixelGrid = expandTemplate(PIXEL_TEMPLATES_12[tplKey], st.pixelSize);
+    st.pixelTitle = tplKey.charAt(0).toUpperCase() + tplKey.slice(1);
+    st.pixelStyle = pickRand(["keychain","magnet","coaster","stand"]);
+
+    renderNav();
+    renderActivePanel();
+    const activeBtn = navEl.querySelector(".studio-nav-btn.active");
+    if (activeBtn) activeBtn.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    showToast(t("toastSurprise"), 2600);
   }
 
   function renderNav() {
@@ -1229,6 +1399,404 @@ export function createStudioController(ctx) {
       panelEl.querySelector("#st-ch-c1").addEventListener("input", (e) => (st.charmBase = e.target.value));
       panelEl.querySelector("#st-ch-c2").addEventListener("input", (e) => (st.charmTextCol = e.target.value));
       panelEl.querySelector("#st-ch-c3").addEventListener("input", (e) => (st.charmRim = e.target.value));
+      return;
+    }
+
+    // 13. 3D PUZZLE
+    if (tab === "puzzle") {
+      panelEl.innerHTML = `
+        <div class="st-field">
+          <label class="st-label">${t("kcNameLabel")}</label>
+          <input id="st-pz-text" class="st-input st-input-big" type="text" maxlength="12" value="${st.puzText}" />
+        </div>
+        <div class="st-field">
+          <label class="st-label">${t("stPuzzlePieces")}</label>
+          <div class="st-grid-3">
+            <button type="button" class="st-card ${st.puzPieces === 4 ? "active" : ""}" data-pzcnt="4"><span>🧩</span><strong>4 (2×2)</strong></button>
+            <button type="button" class="st-card ${st.puzPieces === 6 ? "active" : ""}" data-pzcnt="6"><span>🧩</span><strong>6 (3×2)</strong></button>
+            <button type="button" class="st-card ${st.puzPieces === 9 ? "active" : ""}" data-pzcnt="9"><span>🧩</span><strong>9 (3×3)</strong></button>
+          </div>
+        </div>
+        <div class="st-field">
+          <label class="st-label">${t("stPuzzleShape")}</label>
+          ${renderShapeCards(["rect","heart","circle"], "pzshape", st.puzShape, "st-grid-3")}
+        </div>
+        <div class="st-field">
+          <label class="st-label">${t("stIconLabel")}</label>
+          ${renderIconCards(MINI_ICONS.slice(0, 7).concat([{ id: "rainbow", ico: "🌈", en: "Rainbow", es: "Arcoíris" }]), "pzicon", st.puzIcon, "st-grid-4")}
+        </div>
+        ${renderColorInputs([
+          { id: "st-pz-c1", val: st.puzBase, label: t("stColorBase") },
+          { id: "st-pz-c2", val: st.puzTextCol, label: t("stColorLetters") },
+          { id: "st-pz-c3", val: st.puzRim, label: t("stColorRim") },
+          { id: "st-pz-c4", val: st.puzIconCol, label: t("stColorIcon") },
+        ])}
+      `;
+      panelEl.querySelector("#st-pz-text").addEventListener("input", (e) => (st.puzText = e.target.value));
+      bindCardGroup(panelEl, "pzcnt", st.puzPieces, (v) => (st.puzPieces = Number(v)));
+      bindCardGroup(panelEl, "pzshape", st.puzShape, (v) => (st.puzShape = v));
+      bindCardGroup(panelEl, "pzicon", st.puzIcon, (v) => (st.puzIcon = v));
+      panelEl.querySelector("#st-pz-c1").addEventListener("input", (e) => (st.puzBase = e.target.value));
+      panelEl.querySelector("#st-pz-c2").addEventListener("input", (e) => (st.puzTextCol = e.target.value));
+      panelEl.querySelector("#st-pz-c3").addEventListener("input", (e) => (st.puzRim = e.target.value));
+      panelEl.querySelector("#st-pz-c4").addEventListener("input", (e) => (st.puzIconCol = e.target.value));
+      return;
+    }
+
+    // 14. GYRO FIDGET
+    if (tab === "fidget") {
+      panelEl.innerHTML = `
+        <div class="st-field">
+          <label class="st-label">${t("kcShapeLabel")}</label>
+          ${renderShapeCards(["circle","heart","star","flower","hexagon"], "fdshape", st.fidShape, "st-grid-5")}
+        </div>
+        <div class="st-grid-2">
+          <div class="st-field">
+            <label class="st-label">${t("stFidgetRings")}</label>
+            <div class="st-grid-2">
+              <button type="button" class="st-card ${st.fidRings === 3 ? "active" : ""}" data-fdrings="3"><span>🌀</span><strong>3</strong></button>
+              <button type="button" class="st-card ${st.fidRings === 4 ? "active" : ""}" data-fdrings="4"><span>🌀</span><strong>4</strong></button>
+            </div>
+          </div>
+          <div class="st-field">
+            <label class="st-label">${t("stFidgetCenter")}</label>
+            <input id="st-fd-txt" class="st-input st-input-big" type="text" maxlength="3" value="${st.fidText}" placeholder="M" />
+          </div>
+        </div>
+        ${renderColorInputs([
+          { id: "st-fd-c1", val: st.fidColors[0], label: "Ring 1" },
+          { id: "st-fd-c2", val: st.fidColors[1], label: "Ring 2" },
+          { id: "st-fd-c3", val: st.fidColors[2], label: "Ring 3" },
+          { id: "st-fd-c4", val: st.fidColors[3], label: "Ring 4" },
+        ])}
+        <div class="st-tip">${t("stFidgetNote")}</div>
+      `;
+      bindCardGroup(panelEl, "fdshape", st.fidShape, (v) => (st.fidShape = v));
+      bindCardGroup(panelEl, "fdrings", st.fidRings, (v) => (st.fidRings = Number(v)));
+      panelEl.querySelector("#st-fd-txt").addEventListener("input", (e) => (st.fidText = e.target.value));
+      [0, 1, 2, 3].forEach((i) => {
+        panelEl.querySelector(`#st-fd-c${i + 1}`).addEventListener("input", (e) => (st.fidColors[i] = e.target.value));
+      });
+      return;
+    }
+
+    // 15. CAKE & CUPCAKE TOPPERS
+    if (tab === "caketopper") {
+      const cakeIcons = [
+        { id: "crown", ico: "👑", en: "Crown", es: "Corona" },
+        { id: "star", ico: "⭐", en: "Star", es: "Estrella" },
+        { id: "heart", ico: "💖", en: "Heart", es: "Corazón" },
+        { id: "butterfly", ico: "🦋", en: "Butterfly", es: "Mariposa" },
+        { id: "rainbow", ico: "🌈", en: "Rainbow", es: "Arcoíris" },
+        { id: "none", ico: "🚫", en: "None", es: "Sin" },
+      ];
+      panelEl.innerHTML = `
+        <div class="st-field">
+          <label class="st-label">${t("stCakeMode")}</label>
+          <div class="st-grid-2">
+            <button type="button" class="st-card ${st.cakeMode === "cake" ? "active" : ""}" data-ckmode="cake"><span>🎂</span><strong>${t("stCakeBig").replace("🎂 ","")}</strong></button>
+            <button type="button" class="st-card ${st.cakeMode === "cupcake" ? "active" : ""}" data-ckmode="cupcake"><span>🧁</span><strong>${t("stCakeCup").replace("🧁 ","")}</strong></button>
+          </div>
+        </div>
+        <div class="st-grid-2">
+          <div class="st-field">
+            <label class="st-label">${t("stSignLine1")}</label>
+            <input id="st-ck-l1" class="st-input" type="text" maxlength="14" value="${st.cakeLine1}" />
+          </div>
+          <div class="st-field">
+            <label class="st-label">${t("stSignLine2")}</label>
+            <input id="st-ck-l2" class="st-input" type="text" maxlength="12" value="${st.cakeLine2}" />
+          </div>
+        </div>
+        <div class="st-field">
+          <label class="st-label">${t("stCakeTopIcon")}</label>
+          ${renderIconCards(cakeIcons, "ckicon", st.cakeIcon, "st-grid-3")}
+        </div>
+        ${renderColorInputs([
+          { id: "st-ck-c1", val: st.cakeBase, label: t("stColorBase") },
+          { id: "st-ck-c2", val: st.cakeTextCol, label: t("stColorLetters") },
+          { id: "st-ck-c3", val: st.cakeRim, label: t("stColorRim") },
+          { id: "st-ck-c4", val: st.cakeIconCol, label: t("stColorIcon") },
+        ])}
+      `;
+      bindCardGroup(panelEl, "ckmode", st.cakeMode, (v) => (st.cakeMode = v));
+      panelEl.querySelector("#st-ck-l1").addEventListener("input", (e) => (st.cakeLine1 = e.target.value));
+      panelEl.querySelector("#st-ck-l2").addEventListener("input", (e) => (st.cakeLine2 = e.target.value));
+      bindCardGroup(panelEl, "ckicon", st.cakeIcon, (v) => (st.cakeIcon = v));
+      panelEl.querySelector("#st-ck-c1").addEventListener("input", (e) => (st.cakeBase = e.target.value));
+      panelEl.querySelector("#st-ck-c2").addEventListener("input", (e) => (st.cakeTextCol = e.target.value));
+      panelEl.querySelector("#st-ck-c3").addEventListener("input", (e) => (st.cakeRim = e.target.value));
+      panelEl.querySelector("#st-ck-c4").addEventListener("input", (e) => (st.cakeIconCol = e.target.value));
+      return;
+    }
+
+    // 16. TIC-TAC-TOE GAME
+    if (tab === "tictactoe") {
+      const tttChoices = [
+        { id: "heart", ico: "💖", en: "Heart", es: "Corazón" },
+        { id: "star", ico: "⭐", en: "Star", es: "Estrella" },
+        { id: "cat", ico: "🐱", en: "Cat", es: "Gatito" },
+        { id: "paw", ico: "🐾", en: "Paw", es: "Huella" },
+        { id: "crown", ico: "👑", en: "Crown", es: "Corona" },
+        { id: "flower", ico: "🌸", en: "Flower", es: "Flor" },
+        { id: "X", ico: "❌", en: "X", es: "X" },
+        { id: "O", ico: "⭕", en: "O", es: "O" },
+      ];
+      panelEl.innerHTML = `
+        <div class="st-field">
+          <label class="st-label">${t("stTttP1")}</label>
+          ${renderIconCards(tttChoices, "tttp1", st.tttP1, "st-grid-4")}
+        </div>
+        <div class="st-field">
+          <label class="st-label">${t("stTttP2")}</label>
+          ${renderIconCards(tttChoices, "tttp2", st.tttP2, "st-grid-4")}
+        </div>
+        ${renderColorInputs([
+          { id: "st-tt-c1", val: st.tttBoard, label: t("stTttBoardCol") },
+          { id: "st-tt-c2", val: st.tttGrid, label: t("stTttGridCol") },
+          { id: "st-tt-c3", val: st.tttP1Col, label: t("stTttP1Col") },
+          { id: "st-tt-c4", val: st.tttP2Col, label: t("stTttP2Col") },
+        ])}
+      `;
+      bindCardGroup(panelEl, "tttp1", st.tttP1, (v) => (st.tttP1 = v));
+      bindCardGroup(panelEl, "tttp2", st.tttP2, (v) => (st.tttP2 = v));
+      panelEl.querySelector("#st-tt-c1").addEventListener("input", (e) => (st.tttBoard = e.target.value));
+      panelEl.querySelector("#st-tt-c2").addEventListener("input", (e) => (st.tttGrid = e.target.value));
+      panelEl.querySelector("#st-tt-c3").addEventListener("input", (e) => (st.tttP1Col = e.target.value));
+      panelEl.querySelector("#st-tt-c4").addEventListener("input", (e) => (st.tttP2Col = e.target.value));
+      return;
+    }
+
+    // 17. MAGIC PHOTO LITHOPHANE
+    if (tab === "lithophane") {
+      panelEl.innerHTML = `
+        <div class="st-field">
+          <label class="st-label">${t("stDoodleTitleLabel")}</label>
+          <input id="st-lt-title" class="st-input" type="text" maxlength="16" value="${st.lithoTitle}" />
+        </div>
+        <div class="st-upload-box">
+          <label style="font-size:12.5px;font-weight:800">${t("stLithoUpload")}</label>
+          <input id="st-lt-file" type="file" accept="image/png,image/jpeg,image/webp" />
+          ${st.lithoImgUrl ? `<img id="st-lt-prev" class="st-upload-preview" src="${st.lithoImgUrl}" alt="Photo" />` : `<img id="st-lt-prev" class="st-upload-preview hidden" alt="" />`}
+        </div>
+        <div class="st-field">
+          <label class="st-label">${t("stLithoStyle")}</label>
+          <div class="st-grid-3">
+            <button type="button" class="st-card ${st.lithoStyle === "keychain" ? "active" : ""}" data-ltstyle="keychain"><span>🏷️</span><strong>${t("stLithoKeychain").replace("🏷️ ","")}</strong></button>
+            <button type="button" class="st-card ${st.lithoStyle === "suncatcher" ? "active" : ""}" data-ltstyle="suncatcher"><span>🪟</span><strong>${t("stLithoSun").replace("🪟 ","")}</strong></button>
+            <button type="button" class="st-card ${st.lithoStyle === "desk" ? "active" : ""}" data-ltstyle="desk"><span>🖼️</span><strong>${t("stLithoDesk").replace("🖼️ ","")}</strong></button>
+          </div>
+        </div>
+        ${renderColorInputs([
+          { id: "st-lt-c1", val: st.lithoFrame, label: "Photo (White)" },
+          { id: "st-lt-c2", val: st.lithoBorder, label: t("stColorRim") },
+        ])}
+        <div class="st-tip">${t("stLithoNote")}</div>
+      `;
+      panelEl.querySelector("#st-lt-title").addEventListener("input", (e) => (st.lithoTitle = e.target.value));
+      panelEl.querySelector("#st-lt-file").addEventListener("change", (e) => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          st.lithoImgUrl = String(reader.result || "");
+          const prev = panelEl.querySelector("#st-lt-prev");
+          prev.src = st.lithoImgUrl;
+          prev.classList.remove("hidden");
+        };
+        reader.readAsDataURL(f);
+      });
+      bindCardGroup(panelEl, "ltstyle", st.lithoStyle, (v) => (st.lithoStyle = v));
+      panelEl.querySelector("#st-lt-c1").addEventListener("input", (e) => (st.lithoFrame = e.target.value));
+      panelEl.querySelector("#st-lt-c2").addEventListener("input", (e) => (st.lithoBorder = e.target.value));
+      return;
+    }
+
+    // 18. TREASURE BOX + LID
+    if (tab === "trinketbox") {
+      panelEl.innerHTML = `
+        <div class="st-field">
+          <label class="st-label">${t("kcNameLabel")}</label>
+          <input id="st-bx-text" class="st-input st-input-big" type="text" maxlength="10" value="${st.boxText}" />
+        </div>
+        <div class="st-field">
+          <label class="st-label">${t("stBoxShape")}</label>
+          ${renderShapeCards(["heart","circle","rect","star","flower"], "bxshape", st.boxShape, "st-grid-5")}
+        </div>
+        <div class="st-field">
+          <label class="st-label">${t("stIconLabel")}</label>
+          ${renderIconCards(MINI_ICONS.slice(0, 7), "bxicon", st.boxIcon, "st-grid-4")}
+        </div>
+        <div class="st-field">
+          <label class="st-label">${t("stSizeLabel")}: <span id="st-bx-sz-lbl">${st.boxSize} mm</span></label>
+          <input id="st-bx-sz" type="range" min="54" max="76" step="2" value="${st.boxSize}" />
+        </div>
+        ${renderColorInputs([
+          { id: "st-bx-c1", val: st.boxCol, label: t("stBoxCol") },
+          { id: "st-bx-c2", val: st.boxLidCol, label: t("stLidCol") },
+          { id: "st-bx-c3", val: st.boxTextCol, label: t("stColorLetters") },
+          { id: "st-bx-c4", val: st.boxAccentCol, label: t("stColorAccent") },
+        ])}
+        <div class="st-tip">${t("stBoxNote")}</div>
+      `;
+      panelEl.querySelector("#st-bx-text").addEventListener("input", (e) => (st.boxText = e.target.value));
+      bindCardGroup(panelEl, "bxshape", st.boxShape, (v) => (st.boxShape = v));
+      bindCardGroup(panelEl, "bxicon", st.boxIcon, (v) => (st.boxIcon = v));
+      panelEl.querySelector("#st-bx-sz").addEventListener("input", (e) => {
+        st.boxSize = Number(e.target.value);
+        panelEl.querySelector("#st-bx-sz-lbl").textContent = `${st.boxSize} mm`;
+      });
+      panelEl.querySelector("#st-bx-c1").addEventListener("input", (e) => (st.boxCol = e.target.value));
+      panelEl.querySelector("#st-bx-c2").addEventListener("input", (e) => (st.boxLidCol = e.target.value));
+      panelEl.querySelector("#st-bx-c3").addEventListener("input", (e) => (st.boxTextCol = e.target.value));
+      panelEl.querySelector("#st-bx-c4").addEventListener("input", (e) => (st.boxAccentCol = e.target.value));
+      return;
+    }
+
+    // 19. PHOTO FRAME
+    if (tab === "photoframe") {
+      panelEl.innerHTML = `
+        <div class="st-field">
+          <label class="st-label">${t("kcNameLabel")}</label>
+          <input id="st-fr-text" class="st-input st-input-big" type="text" maxlength="14" value="${st.frameText}" />
+        </div>
+        <div class="st-grid-2">
+          <div class="st-field">
+            <label class="st-label">${t("stFrameFormat")}</label>
+            <div class="st-grid-2">
+              <button type="button" class="st-card ${st.frameFormat === "instax" ? "active" : ""}" data-frfmt="instax"><span>📷</span><strong>Instax</strong></button>
+              <button type="button" class="st-card ${st.frameFormat === "square" ? "active" : ""}" data-frfmt="square"><span>⬜</span><strong>62×62</strong></button>
+            </div>
+          </div>
+          <div class="st-field">
+            <label class="st-label">${t("stFrameMount")}</label>
+            <div class="st-grid-2">
+              <button type="button" class="st-card ${st.frameMount === "desk" ? "active" : ""}" data-frmnt="desk"><span>🖼️</span><strong>${t("stFrameDesk").replace("🖼️ ","")}</strong></button>
+              <button type="button" class="st-card ${st.frameMount === "magnet" ? "active" : ""}" data-frmnt="magnet"><span>🧲</span><strong>${t("stFrameMag").replace("🧲 ","")}</strong></button>
+            </div>
+          </div>
+        </div>
+        <div class="st-field">
+          <label class="st-label">${t("stIconLabel")}</label>
+          ${renderIconCards(MINI_ICONS.slice(0, 7), "fricon", st.frameIcon, "st-grid-4")}
+        </div>
+        ${renderColorInputs([
+          { id: "st-fr-c1", val: st.frameBase, label: t("stColorBase") },
+          { id: "st-fr-c2", val: st.frameTextCol, label: t("stColorLetters") },
+          { id: "st-fr-c3", val: st.frameRim, label: t("stColorRim") },
+          { id: "st-fr-c4", val: st.frameIconCol, label: t("stColorIcon") },
+        ])}
+      `;
+      panelEl.querySelector("#st-fr-text").addEventListener("input", (e) => (st.frameText = e.target.value));
+      bindCardGroup(panelEl, "frfmt", st.frameFormat, (v) => (st.frameFormat = v));
+      bindCardGroup(panelEl, "frmnt", st.frameMount, (v) => (st.frameMount = v));
+      bindCardGroup(panelEl, "fricon", st.frameIcon, (v) => (st.frameIcon = v));
+      panelEl.querySelector("#st-fr-c1").addEventListener("input", (e) => (st.frameBase = e.target.value));
+      panelEl.querySelector("#st-fr-c2").addEventListener("input", (e) => (st.frameTextCol = e.target.value));
+      panelEl.querySelector("#st-fr-c3").addEventListener("input", (e) => (st.frameRim = e.target.value));
+      panelEl.querySelector("#st-fr-c4").addEventListener("input", (e) => (st.frameIconCol = e.target.value));
+      return;
+    }
+
+    // 20. PHONE STAND
+    if (tab === "phonestand") {
+      panelEl.innerHTML = `
+        <div class="st-field">
+          <label class="st-label">${t("kcNameLabel")}</label>
+          <input id="st-ps-text" class="st-input st-input-big" type="text" maxlength="12" value="${st.standText}" />
+        </div>
+        <div class="st-field">
+          <label class="st-label">${t("stStandTop")}</label>
+          ${renderShapeCards(["cat","heart","crown","cloud","round"], "pstop", st.standTop, "st-grid-5")}
+        </div>
+        <div class="st-field">
+          <label class="st-label">${t("stIconLabel")}</label>
+          ${renderIconCards(MINI_ICONS.slice(0, 7), "psicon", st.standIcon, "st-grid-4")}
+        </div>
+        ${renderColorInputs([
+          { id: "st-ps-c1", val: st.standBase, label: t("stColorBase") },
+          { id: "st-ps-c2", val: st.standTextCol, label: t("stColorLetters") },
+          { id: "st-ps-c3", val: st.standAccent, label: t("stColorAccent") },
+        ])}
+        <div class="st-tip">${t("stStandNote")}</div>
+      `;
+      panelEl.querySelector("#st-ps-text").addEventListener("input", (e) => (st.standText = e.target.value));
+      bindCardGroup(panelEl, "pstop", st.standTop, (v) => (st.standTop = v));
+      bindCardGroup(panelEl, "psicon", st.standIcon, (v) => (st.standIcon = v));
+      panelEl.querySelector("#st-ps-c1").addEventListener("input", (e) => (st.standBase = e.target.value));
+      panelEl.querySelector("#st-ps-c2").addEventListener("input", (e) => (st.standTextCol = e.target.value));
+      panelEl.querySelector("#st-ps-c3").addEventListener("input", (e) => (st.standAccent = e.target.value));
+      return;
+    }
+
+    // 21. PET ID TAG
+    if (tab === "pettag") {
+      panelEl.innerHTML = `
+        <div class="st-grid-2">
+          <div class="st-field">
+            <label class="st-label">${t("stPetName")}</label>
+            <input id="st-pt-name" class="st-input" type="text" maxlength="12" value="${st.petName}" placeholder="LUNA" />
+          </div>
+          <div class="st-field">
+            <label class="st-label">${t("stPetPhone")}</label>
+            <input id="st-pt-phone" class="st-input" type="text" maxlength="15" value="${st.petPhone}" placeholder="555-1234" />
+          </div>
+        </div>
+        <div class="st-field">
+          <label class="st-label">${t("stPetShape")}</label>
+          ${renderShapeCards(["bone","paw","heart","fish","circle"], "ptshape", st.petShape, "st-grid-5")}
+        </div>
+        ${renderColorInputs([
+          { id: "st-pt-c1", val: st.petBase, label: t("stColorBase") },
+          { id: "st-pt-c2", val: st.petTextCol, label: t("stColorLetters") },
+          { id: "st-pt-c3", val: st.petRim, label: t("stColorRim") },
+        ])}
+      `;
+      panelEl.querySelector("#st-pt-name").addEventListener("input", (e) => (st.petName = e.target.value));
+      panelEl.querySelector("#st-pt-phone").addEventListener("input", (e) => (st.petPhone = e.target.value));
+      bindCardGroup(panelEl, "ptshape", st.petShape, (v) => (st.petShape = v));
+      panelEl.querySelector("#st-pt-c1").addEventListener("input", (e) => (st.petBase = e.target.value));
+      panelEl.querySelector("#st-pt-c2").addEventListener("input", (e) => (st.petTextCol = e.target.value));
+      panelEl.querySelector("#st-pt-c3").addEventListener("input", (e) => (st.petRim = e.target.value));
+      return;
+    }
+
+    // 22. HAIR CLIPS & PARTY GLASSES
+    if (tab === "hair_glasses") {
+      const shapes = st.hairMode === "glasses" ? ["heart","star","cat"] : ["bow","heart","star","butterfly","crown","flower","cat"];
+      if (!shapes.includes(st.hairShape)) st.hairShape = shapes[0];
+      panelEl.innerHTML = `
+        <div class="st-field">
+          <label class="st-label">${t("stHairMode")}</label>
+          <div class="st-grid-2">
+            <button type="button" class="st-card ${st.hairMode === "hairclip" ? "active" : ""}" data-hrmode="hairclip"><span>🎀</span><strong>${t("stHairClipMode").replace("🎀 ","")}</strong></button>
+            <button type="button" class="st-card ${st.hairMode === "glasses" ? "active" : ""}" data-hrmode="glasses"><span>🕶️</span><strong>${t("stGlassesMode").replace("🕶️ ","")}</strong></button>
+          </div>
+        </div>
+        <div class="st-field">
+          <label class="st-label">${t("kcNameLabel")}</label>
+          <input id="st-hr-text" class="st-input st-input-big" type="text" maxlength="8" value="${st.hairText}" placeholder="MIA" />
+        </div>
+        <div class="st-field">
+          <label class="st-label">${t("kcShapeLabel")}</label>
+          ${renderShapeCards(shapes, "hrshape", st.hairShape, shapes.length <= 3 ? "st-grid-3" : "st-grid-4")}
+        </div>
+        ${renderColorInputs([
+          { id: "st-hr-c1", val: st.hairBase, label: t("stColorBase") },
+          { id: "st-hr-c2", val: st.hairAccent, label: t("stColorLetters") },
+          { id: "st-hr-c3", val: st.hairRim, label: t("stColorRim") },
+        ])}
+        <div class="st-tip">${t("stHairNote")}</div>
+      `;
+      bindCardGroup(panelEl, "hrmode", st.hairMode, (v) => {
+        st.hairMode = v;
+        renderActivePanel();
+      });
+      panelEl.querySelector("#st-hr-text").addEventListener("input", (e) => (st.hairText = e.target.value));
+      bindCardGroup(panelEl, "hrshape", st.hairShape, (v) => (st.hairShape = v));
+      panelEl.querySelector("#st-hr-c1").addEventListener("input", (e) => (st.hairBase = e.target.value));
+      panelEl.querySelector("#st-hr-c2").addEventListener("input", (e) => (st.hairAccent = e.target.value));
+      panelEl.querySelector("#st-hr-c3").addEventListener("input", (e) => (st.hairRim = e.target.value));
     }
   }
 
@@ -1264,6 +1832,26 @@ export function createStudioController(ctx) {
         return { ...base, mode: st.medalMode, title: st.medalTitle, subtitle: st.medalSub, shape: st.medalShape, icon: st.medalIcon, base_hex: st.medalBase, text_hex: st.medalTextCol, rim_hex: st.medalRim, accent_hex: st.medalAccent };
       case "charm":
         return { ...base, text: st.charmText, shape: st.charmShape, icon: st.charmIcon, base_hex: st.charmBase, text_hex: st.charmTextCol, rim_hex: st.charmRim };
+      case "puzzle":
+        return { ...base, text: st.puzText, pieces_count: st.puzPieces, shape: st.puzShape, icon: st.puzIcon, base_hex: st.puzBase, text_hex: st.puzTextCol, rim_hex: st.puzRim, icon_hex: st.puzIconCol };
+      case "fidget":
+        return { ...base, shape: st.fidShape, rings: st.fidRings, center_text: st.fidText, colors: st.fidColors };
+      case "caketopper":
+        return { ...base, mode: st.cakeMode, line1: st.cakeLine1, line2: st.cakeLine2, top_icon: st.cakeIcon, base_hex: st.cakeBase, text_hex: st.cakeTextCol, rim_hex: st.cakeRim, icon_hex: st.cakeIconCol };
+      case "tictactoe":
+        return { ...base, p1_symbol: st.tttP1, p2_symbol: st.tttP2, board_hex: st.tttBoard, grid_hex: st.tttGrid, p1_hex: st.tttP1Col, p2_hex: st.tttP2Col };
+      case "lithophane":
+        return { ...base, image_b64: st.lithoImgUrl || "", title: st.lithoTitle, style: st.lithoStyle, frame_hex: st.lithoFrame, border_hex: st.lithoBorder };
+      case "trinketbox":
+        return { ...base, text: st.boxText, shape: st.boxShape, icon: st.boxIcon, size_mm: st.boxSize, box_hex: st.boxCol, lid_hex: st.boxLidCol, text_hex: st.boxTextCol, accent_hex: st.boxAccentCol };
+      case "photoframe":
+        return { ...base, text: st.frameText, photo_format: st.frameFormat, mount: st.frameMount, corner_icon: st.frameIcon, base_hex: st.frameBase, text_hex: st.frameTextCol, rim_hex: st.frameRim, icon_hex: st.frameIconCol };
+      case "phonestand":
+        return { ...base, text: st.standText, top_style: st.standTop, icon: st.standIcon, base_hex: st.standBase, text_hex: st.standTextCol, accent_hex: st.standAccent };
+      case "pettag":
+        return { ...base, pet_name: st.petName, phone: st.petPhone, shape: st.petShape, base_hex: st.petBase, text_hex: st.petTextCol, rim_hex: st.petRim };
+      case "hair_glasses":
+        return { ...base, mode: st.hairMode, text: st.hairText, shape: st.hairShape, base_hex: st.hairBase, accent_hex: st.hairAccent, rim_hex: st.hairRim };
       default:
         return base;
     }
@@ -1318,6 +1906,7 @@ export function createStudioController(ctx) {
     if (e.target === modal) close();
   });
   btnSyncU1.addEventListener("click", syncColorsFromU1);
+  if (btnSurprise) btnSurprise.addEventListener("click", surpriseMe);
   btnCreate.addEventListener("click", submitStudio);
 
   return { open, close, refreshLanguage };

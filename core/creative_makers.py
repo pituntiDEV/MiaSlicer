@@ -2923,4 +2923,10 @@ def create_studio_model(payload: dict[str, Any], lang: str = "en") -> LoadedMode
             lang=lang,
         )
 
+    from core.creative_makers_v2 import create_studio_model_v2
+
+    v2_res = create_studio_model_v2(kind, payload, lang=lang)
+    if v2_res is not None:
+        return v2_res
+
     raise ValueError(f"Tipo de creador desconocido: {kind}")
