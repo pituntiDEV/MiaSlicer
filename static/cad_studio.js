@@ -12,8 +12,10 @@
 
 import * as THREE from "./vendor/three.module.min.js";
 import { OrbitControls } from "./vendor/OrbitControls.js";
+import { createFusionSketchEditor } from "./cad_sketch_editor.js?v=14";
 
 const PRIMITIVE_BTNS = [
+  { type: "sketch_feature", ico: "✏️", en: "+New Sketch", es: "+Crear Boceto", cta: true },
   { type: "box", ico: "🧊", en: "+Box", es: "+Caja" },
   { type: "cylinder", ico: "🛢️", en: "+Cylinder", es: "+Cilindro" },
   { type: "tube", ico: "⭕", en: "+Tube", es: "+Tubo" },
@@ -21,8 +23,7 @@ const PRIMITIVE_BTNS = [
   { type: "sphere", ico: "⚪", en: "+Sphere", es: "+Esfera" },
   { type: "wedge", ico: "📐", en: "+Wedge", es: "+Cuña" },
   { type: "screw_hole", ico: "🔩", en: "+Screw M2-M8", es: "+Barreno" },
-  { type: "text", ico: "✏️", en: "+Text 3D", es: "+Texto" },
-  { type: "sketch", ico: "📋", en: "+2D Sketch", es: "+Boceto 2D" },
+  { type: "text", ico: "🔤", en: "+Text 3D", es: "+Texto" },
 ];
 
 const METRIC_BORES = {
@@ -71,6 +72,168 @@ function parseBinaryStlBuffer(buffer) {
   return geom;
 }
 
+// =========================================================================
+// UTILIDADES 2D -> 3D PARA BOCETOS FUSION 360 EN THREE.JS (60 FPS)
+// =========================================================================
+function sketchEntitiesBounds2D(entities, offsetMm = 0) {
+  let adds = (entities || []).filter((e) => String(e.role || "add").toLowerCase() !== "hole");
+  if (!adds.length) adds = entities || [];
+  if (!adds.length) return { umin: -20, umax: 20, vmin: -15, vmax: 15 };
+  let umin = 1e9, umax = -1e9, vmin = 1e9, vmax = -1e9;
+  for (const e of adds) {
+    const k = String(e.kind || "rect").toLowerCase();
+    const cx = Number(e.cx) || 0;
+    const cy = Number(e.cy) || 0;
+    if (k === "rect") {
+      const hw = (Number(e.w) || 30) * 0.5;
+      const hh = (Number(e.h) || 20) * 0.5;
+      if (Math.abs(Number(e.angle) || 0) > 0.01) {
+        const rad = Math.hypot(hw, hh);
+        umin = Math.min(umin, cx - rad); umax = Math.max(umax, cx + rad);
+        vmin = Math.min(vmin, cy - rad); vmax = Math.max(vmax, cy + rad);
+      } else {
+        umin = Math.min(umin, cx - hw); umax = Math.max(umax, cx + hw);
+        vmin = Math.min(vmin, cy - hh); vmax = Math.max(vmax, cy + hh);
+      }
+    } else if (k === "circle") {
+      const r = (Number(e.diam) || 16) * 0.5;
+      umin = Math.min(umin, cx - r); umax = Math.max(umax, cx + r);
+      vmin = Math.min(vmin, cy - r); vmax = Math.max(vmax, cy + r);
+    } else if (k === "slot") {
+      const r = (Number(e.len) || 20) * 0.5 + (Number(e.w) || 8) * 0.5;
+      umin = Math.min(umin, cx - r); umax = Math.max(umax, cx + r);
+      vmin = Math.min(vmin, cy - r); vmax = Math.max(vmax, cy + r);
+    } else if (k === "polygon") {
+      const sides = Math.max(3, Number(e.sides) || 6);
+      const r = ((Number(e.diam) || 20) * 0.5) / Math.max(0.2, Math.cos(Math.PI / sides));
+      umin = Math.min(umin, cx - r); umax = Math.max(umax, cx + r);
+      vmin = Math.min(vmin, cy - r); vmax = Math.max(vmax, cy + r);
+    } else if (k === "polyline") {
+      for (const p of e.points || []) {
+        if (p.length >= 2) {
+          umin = Math.min(umin, Number(p[0]) || 0); umax = Math.max(umax, Number(p[0]) || 0);
+          vmin = Math.min(vmin, Number(p[1]) || 0); vmax = Math.max(vmax, Number(p[1]) || 0);
+        }
+      }
+    }
+  }
+  if (umin > umax) return { umin: -20, umax: 20, vmin: -15, vmax: 15 };
+  const pad = Math.max(0, Number(offsetMm) || 0);
+  return { umin: umin - pad, umax: umax + pad, vmin: vmin - pad, vmax: vmax + pad };
+}
+
+function sample2DEntityPoints(ent, offsetMm = 0) {
+  const k = String(ent.kind || "rect").toLowerCase();
+  if (k === "polyline") {
+    return (ent.points || []).filter((p) => p.length >= 2).map((p) => [Number(p[0]) || 0, Number(p[1]) || 0]);
+  }
+  const cx = Number(ent.cx) || 0;
+  const cy = Number(ent.cy) || 0;
+  const ang = ((Number(ent.angle) || 0) * Math.PI) / 180;
+  const ca = Math.cos(ang);
+  const sa = Math.sin(ang);
+  const rot = (lu, lv) => [cx + lu * ca - lv * sa, cy + lu * sa + lv * ca];
+  const pts = [];
+
+  if (k === "rect") {
+    const hw = Math.max(0.5, (Number(ent.w) || 30) * 0.5 + offsetMm);
+    const hh = Math.max(0.5, (Number(ent.h) || 20) * 0.5 + offsetMm);
+    const r = Math.max(0, Math.min((Number(ent.fillet) || 0) + (offsetMm > 0 ? offsetMm : 0), hw - 0.1, hh - 0.1));
+    if (r < 0.2) {
+      pts.push(rot(-hw, -hh), rot(hw, -hh), rot(hw, hh), rot(-hw, hh));
+    } else {
+      const segs = 6;
+      const corners = [
+        [hw - r, -hh + r, -Math.PI / 2, 0],
+        [hw - r, hh - r, 0, Math.PI / 2],
+        [-hw + r, hh - r, Math.PI / 2, Math.PI],
+        [-hw + r, -hh + r, Math.PI, Math.PI * 1.5],
+      ];
+      for (const [ccx, ccy, a0, a1] of corners) {
+        for (let i = 0; i <= segs; i++) {
+          const a = a0 + ((a1 - a0) * i) / segs;
+          pts.push(rot(ccx + r * Math.cos(a), ccy + r * Math.sin(a)));
+        }
+      }
+    }
+  } else if (k === "circle") {
+    const rad = Math.max(0.5, (Number(ent.diam) || 16) * 0.5 + offsetMm);
+    const segs = 28;
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      pts.push(rot(rad * Math.cos(a), rad * Math.sin(a)));
+    }
+  } else if (k === "slot") {
+    const hl = Math.max(0, (Number(ent.len) || 20) * 0.5);
+    const rad = Math.max(0.5, (Number(ent.w) || 8) * 0.5 + offsetMm);
+    const segs = 10;
+    for (let i = 0; i <= segs; i++) {
+      const a = -Math.PI / 2 + (Math.PI * i) / segs;
+      pts.push(rot(hl + rad * Math.cos(a), rad * Math.sin(a)));
+    }
+    for (let i = 0; i <= segs; i++) {
+      const a = Math.PI / 2 + (Math.PI * i) / segs;
+      pts.push(rot(-hl + rad * Math.cos(a), rad * Math.sin(a)));
+    }
+  } else if (k === "polygon") {
+    const sides = Math.max(3, Math.min(12, Number(ent.sides) || 6));
+    const apothem = Math.max(0.5, (Number(ent.diam) || 20) * 0.5 + offsetMm);
+    const rad = apothem / Math.cos(Math.PI / sides);
+    for (let i = 0; i < sides; i++) {
+      const a = (i + 0.5) * ((Math.PI * 2) / sides);
+      pts.push(rot(rad * Math.cos(a), rad * Math.sin(a)));
+    }
+  }
+  return pts;
+}
+
+function signedPolyArea(pts) {
+  let a = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % pts.length];
+    a += x1 * y2 - x2 * y1;
+  }
+  return a * 0.5;
+}
+
+function buildPathFromPts(pts, uc, vc, wantCW = false, isShape = false) {
+  if (!pts || pts.length < 3) return null;
+  const ordered = pts.slice();
+  const area = signedPolyArea(ordered);
+  if (wantCW && area > 0) ordered.reverse();
+  if (!wantCW && area < 0) ordered.reverse();
+  const target = isShape ? new THREE.Shape() : new THREE.Path();
+  ordered.forEach((p, idx) => {
+    const x = p[0] - uc;
+    const y = p[1] - vc;
+    if (idx === 0) target.moveTo(x, y);
+    else target.lineTo(x, y);
+  });
+  target.closePath();
+  return target;
+}
+
+function mergeSimpleGeometries(geoms) {
+  const clean = geoms.filter(Boolean).map((g) => (g.index ? g.toNonIndexed() : g));
+  if (!clean.length) return new THREE.BoxGeometry(20, 10, 20);
+  if (clean.length === 1) return clean[0];
+  let totalVerts = 0;
+  for (const g of clean) totalVerts += g.attributes.position.count;
+  const pos = new Float32Array(totalVerts * 3);
+  let offset = 0;
+  for (const g of clean) {
+    const arr = g.attributes.position.array;
+    pos.set(arr, offset);
+    offset += arr.length;
+    g.dispose();
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  merged.computeVertexNormals();
+  return merged;
+}
+
 export function createCadStudio({
   apiJson,
   getLang,
@@ -84,7 +247,7 @@ export function createCadStudio({
   const L = (es, en) => (isEs() ? es : en);
 
   const st = {
-    projectName: "Escuadra_M4",
+    projectName: "Placa_Boceto_3D",
     quality: "normal",
     templates: {},
     projects: [],
@@ -93,7 +256,54 @@ export function createCadStudio({
     viewMode: "design", // "design" (60fps live primitives) | "csg" (exact boolean mesh)
     csgStats: null,
     initialized: false,
+    editingSketchId: null,
+    editingSketchIsNew: false,
   };
+
+  // Editor de Bocetos 2D estilo Fusion 360
+  const sketchEditor = createFusionSketchEditor({
+    getLang,
+    onFinish: (updatedEntities, updatedPlane) => {
+      const f = st.features.find((x) => x.id === st.editingSketchId);
+      if (f) {
+        if (!updatedEntities.length) {
+          // Si terminó vacío, creamos un perfil base de 40x28 para que el 3D no quede en blanco
+          f.entities = [{ id: uid(), kind: "rect", role: "add", cx: 0, cy: 0, w: 40, h: 28, fillet: 4, angle: 0 }];
+          showToast(L("ℹ️ Boceto vacío: se agregó un rectángulo base 40×28 mm", "ℹ️ Empty sketch: added starter 40×28 mm profile"), 3000);
+        } else {
+          f.entities = updatedEntities;
+        }
+        f.plane = updatedPlane || f.plane || "XY";
+        st.selectedId = f.id;
+      }
+      st.editingSketchId = null;
+      st.editingSketchIsNew = false;
+      st.viewMode = "design";
+      st.csgStats = null;
+      renderCadWorkspace();
+      showToast(L("✅ Boceto 2D actualizado -> ¡Elige Extruir, Revolución, Carcasa o Loft!", "✅ 2D Sketch applied -> Pick Extrude, Revolve, Shell, or Loft!"), 3200);
+    },
+    onCancel: () => {
+      if (st.editingSketchIsNew && st.editingSketchId) {
+        const f = st.features.find((x) => x.id === st.editingSketchId);
+        if (f && (!f.entities || !f.entities.length)) {
+          st.features = st.features.filter((x) => x.id !== st.editingSketchId);
+          st.selectedId = st.features[0]?.id || null;
+        }
+      }
+      st.editingSketchId = null;
+      st.editingSketchIsNew = false;
+      renderCadWorkspace();
+    },
+  });
+
+  function openSketchEditorFor(feat, isNew = false) {
+    if (!hostEl || !feat) return;
+    st.editingSketchId = feat.id;
+    st.editingSketchIsNew = isNew;
+    disposeViewport();
+    sketchEditor.open(hostEl, feat);
+  }
 
   // Three.js mini-viewport dedicado a MiaCAD
   let hostEl = null;
@@ -133,10 +343,13 @@ export function createCadStudio({
       const data = await apiJson("/api/cad/templates");
       st.templates = data.templates || {};
       st.projects = data.projects || [];
-      if (!st.features.length && st.templates.l_bracket) {
-        st.features = deepClone(st.templates.l_bracket.features);
-        st.selectedId = st.features[0]?.id || null;
-        st.projectName = L("Escuadra_M4", "L_Bracket_M4");
+      if (!st.features.length) {
+        const defTpl = st.templates.sketch_flange || st.templates.l_bracket;
+        if (defTpl) {
+          st.features = deepClone(defTpl.features);
+          st.selectedId = st.features[0]?.id || null;
+          st.projectName = L("Placa_Boceto_3D", "Sketch_Plate_3D");
+        }
       }
       st.initialized = true;
     } catch (err) {
@@ -168,6 +381,23 @@ export function createCadStudio({
     if (type === "wedge") return { ...base, name: L(`Cuña ${count}`, `Wedge ${count}`), w: 8, d: 24, h: 24 };
     if (type === "screw_hole") return { ...base, name: L(`Barreno M4 #${count}`, `M4 Hole #${count}`), metric: "M4", head_type: "countersink", h: 18, z: -3 };
     if (type === "text") return { ...base, name: L(`Texto ${count}`, `Text ${count}`), text: "PRO", w: 36, d: 12, h: 1.8, z: 6, spool: 2 };
+    if (type === "sketch_feature") {
+      return {
+        ...base,
+        name: L(`Boceto ${count} → 3D`, `Sketch ${count} → 3D`),
+        plane: "XY",
+        mode_3d: "extrude",
+        h: 10,
+        taper_deg: 0,
+        chamfer_mm: 0,
+        offset_mm: 0,
+        revolve_deg: 360,
+        wall_mm: 2.6,
+        floor_mm: 2.4,
+        top_scale: 0.65,
+        entities: [],
+      };
+    }
     if (type === "sketch") {
       return {
         ...base,
@@ -181,6 +411,23 @@ export function createCadStudio({
 
   function featureHeight(f) {
     if (f.type === "sphere") return Number(f.diam) || 20;
+    if (f.type === "sketch_feature") {
+      const mode = String(f.mode_3d || "extrude").toLowerCase();
+      const plane = String(f.plane || "XY").toUpperCase();
+      const b = sketchEntitiesBounds2D(f.entities || [], Number(f.offset_mm) || 0);
+      const spanV = Math.max(2, b.vmax - b.vmin);
+      if (mode === "revolve") return spanV;
+      const extH = Math.max(1, Number(f.h) || 12);
+      if (plane === "XZ" || plane === "YZ") {
+        let hOut = spanV;
+        if (mode === "loft") hOut *= Math.max(1, Number(f.top_scale) || 1);
+        else if (mode === "extrude" && (Number(f.taper_deg) || 0) > 0.1) {
+          hOut += extH * Math.tan((Math.min(35, Number(f.taper_deg)) * Math.PI) / 180) * 2;
+        }
+        return hOut;
+      }
+      return extH;
+    }
     return Number(f.h) || 12;
   }
 
@@ -263,6 +510,143 @@ export function createCadStudio({
     }
     if (f.type === "text") {
       return new THREE.BoxGeometry(Math.max(8, Number(f.w) || 36), h, Math.max(5, Number(f.d) || 12));
+    }
+    if (f.type === "sketch_feature") {
+      const ents = f.entities || [];
+      const adds = ents.filter((e) => String(e.role || "add").toLowerCase() !== "hole");
+      const holes = ents.filter((e) => String(e.role || "add").toLowerCase() === "hole");
+      if (!adds.length) return new THREE.BoxGeometry(20, 10, 20);
+
+      const mode = String(f.mode_3d || "extrude").toLowerCase();
+      const plane = String(f.plane || "XY").toUpperCase();
+      const offsetMm = Number(f.offset_mm) || 0;
+      const b = sketchEntitiesBounds2D(ents, offsetMm);
+      const uc = 0.5 * (b.umin + b.umax);
+      const vc = 0.5 * (b.vmin + b.vmax);
+
+      // --- REVOLVE (LatheGeometry alrededor del eje vertical Y_three = Z_cad) ---
+      if (mode === "revolve") {
+        const revDeg = Math.max(15, Math.min(360, Number(f.revolve_deg) || 360));
+        const revRad = (revDeg * Math.PI) / 180;
+        const geoms = [];
+        for (const aEnt of adds) {
+          const pts = sample2DEntityPoints(aEnt, offsetMm);
+          if (pts.length < 3) continue;
+          const v2 = pts.map((p) => new THREE.Vector2(Math.max(0.05, p[0]), p[1] - vc));
+          v2.push(v2[0].clone());
+          const g = new THREE.LatheGeometry(v2, revDeg < 359 ? 28 : 36, 0, revRad);
+          g.rotateY(-Math.PI / 2);
+          geoms.push(g);
+        }
+        return mergeSimpleGeometries(geoms);
+      }
+
+      // --- EXTRUDE / SHELL / LOFT sobre plano XY, XZ o YZ ---
+      const extH = Math.max(0.8, Number(f.h) || 12);
+      const chamfer = mode === "extrude" ? Math.max(0, Math.min(extH * 0.35, Number(f.chamfer_mm) || 0)) : 0;
+      const taperDeg = mode === "extrude" ? Math.max(-35, Math.min(35, Number(f.taper_deg) || 0)) : 0;
+      const topScale = mode === "loft" ? Math.max(0.2, Math.min(2.2, Number(f.top_scale) || 0.65)) : 1.0;
+
+      const geoms = [];
+      for (const aEnt of adds) {
+        const aPts = sample2DEntityPoints(aEnt, offsetMm);
+        const shape = buildPathFromPts(aPts, uc, vc, false, true);
+        if (!shape) continue;
+
+        // Adjuntar huecos cuyo centro caiga dentro del bounding box de este perfil
+        const xs = aPts.map((p) => p[0]);
+        const ys = aPts.map((p) => p[1]);
+        const bx0 = Math.min(...xs), bx1 = Math.max(...xs);
+        const by0 = Math.min(...ys), by1 = Math.max(...ys);
+
+        for (const hEnt of holes) {
+          const hPts = sample2DEntityPoints(hEnt, 0);
+          if (hPts.length < 3) continue;
+          const hcx = hPts.reduce((s, p) => s + p[0], 0) / hPts.length;
+          const hcy = hPts.reduce((s, p) => s + p[1], 0) / hPts.length;
+          if (hcx >= bx0 && hcx <= bx1 && hcy >= by0 && hcy <= by1) {
+            const hp = buildPathFromPts(hPts, uc, vc, true, false);
+            if (hp) shape.holes.push(hp);
+          }
+        }
+
+        const orientToPlane = (g) => {
+          if (plane === "XY") g.rotateX(-Math.PI / 2);
+          else if (plane === "YZ") g.rotateY(Math.PI / 2);
+          return g;
+        };
+
+        if (mode === "shell") {
+          const wall = Math.max(1.0, Math.min(15.0, Number(f.wall_mm) || 2.6));
+          const floorT = Math.max(0.8, Math.min(extH - 0.8, Number(f.floor_mm) || 2.4));
+          const wallH = Math.max(0.5, extH - floorT);
+
+          // Piso sólido
+          const gFloor = new THREE.ExtrudeGeometry(shape, { depth: floorT, bevelEnabled: false, curveSegments: 14 });
+          gFloor.translate(0, 0, -extH * 0.5);
+          geoms.push(orientToPlane(gFloor));
+
+          // Pared hueca (si el perfil permite inset limpio)
+          const wallShape = buildPathFromPts(aPts, uc, vc, false, true);
+          const canInset = (aEnt.kind === "rect" && (Number(aEnt.w) || 20) > wall * 2.5 && (Number(aEnt.h) || 20) > wall * 2.5)
+            || ((aEnt.kind === "circle" || aEnt.kind === "polygon") && (Number(aEnt.diam) || 16) > wall * 2.5);
+          if (wallShape && canInset && shape.holes.length === 0) {
+            const innerPts = sample2DEntityPoints(aEnt, offsetMm - wall);
+            const inHole = buildPathFromPts(innerPts, uc, vc, true, false);
+            if (inHole) wallShape.holes.push(inHole);
+          } else if (wallShape) {
+            for (const hp of shape.holes) wallShape.holes.push(hp);
+          }
+          const gWall = new THREE.ExtrudeGeometry(wallShape || shape, { depth: wallH, bevelEnabled: false, curveSegments: 14 });
+          gWall.translate(0, 0, -extH * 0.5 + floorT);
+          geoms.push(orientToPlane(gWall));
+        } else {
+          const useBev = chamfer > 0.15 && Math.abs(taperDeg) < 0.5 && mode === "extrude";
+          const depthUse = useBev ? Math.max(0.4, extH - chamfer * 2) : extH;
+          const g = new THREE.ExtrudeGeometry(shape, {
+            depth: depthUse,
+            bevelEnabled: useBev,
+            bevelThickness: chamfer,
+            bevelSize: chamfer,
+            bevelSegments: 1,
+            curveSegments: 14,
+          });
+          g.translate(0, 0, -depthUse * 0.5);
+
+          // Aplicar Taper o Loft progresivo sobre los vértices de ExtrudeGeometry
+          if (mode === "loft" && Math.abs(topScale - 1.0) > 0.01) {
+            const pos = g.attributes.position;
+            for (let i = 0; i < pos.count; i++) {
+              const z = pos.getZ(i);
+              const frac = Math.max(0, Math.min(1, (z + extH * 0.5) / extH));
+              const sc = 1.0 + (topScale - 1.0) * frac;
+              pos.setXY(i, pos.getX(i) * sc, pos.getY(i) * sc);
+            }
+            pos.needsUpdate = true;
+            g.computeVertexNormals();
+          } else if (mode === "extrude" && Math.abs(taperDeg) > 0.5) {
+            const pos = g.attributes.position;
+            const tanT = Math.tan((taperDeg * Math.PI) / 180);
+            for (let i = 0; i < pos.count; i++) {
+              const x = pos.getX(i);
+              const y = pos.getY(i);
+              const z = pos.getZ(i);
+              const frac = Math.max(0, Math.min(1, (z + extH * 0.5) / extH));
+              const dist = Math.hypot(x, y);
+              if (dist > 0.2) {
+                const shift = frac * extH * tanT;
+                const sc = Math.max(0.15, (dist + shift) / dist);
+                pos.setXY(i, x * sc, y * sc);
+              }
+            }
+            pos.needsUpdate = true;
+            g.computeVertexNormals();
+          }
+
+          geoms.push(orientToPlane(g));
+        }
+      }
+      return mergeSimpleGeometries(geoms);
     }
     if (f.type === "sketch") {
       const pts = Array.isArray(f.points) && f.points.length >= 3 ? f.points : [[0, 0], [30, 0], [30, 20], [0, 20]];
@@ -471,7 +855,11 @@ export function createCadStudio({
     hostEl = containerEl;
     hostEl.innerHTML = `<div class="empty-mini">⏳ ${L("Cargando MiaCAD 3D...", "Loading MiaCAD 3D...")}</div>`;
     await ensureTemplatesLoaded();
+    renderCadWorkspace();
+  }
 
+  function renderCadWorkspace() {
+    if (!hostEl) return;
     const tplOpts = Object.entries(st.templates)
       .map(
         ([k, v]) =>
@@ -499,10 +887,10 @@ export function createCadStudio({
           <button type="button" id="btn-cad-save-proj" class="btn-soft-action cad-mini-btn">💾 ${L("Guardar", "Save")}</button>
         </div>
 
-        <!-- Barra de Primitivas (estilo Create de Fusion 360) -->
+        <!-- Barra de Boceto 2D y Primitivas (estilo Create de Fusion 360) -->
         <div class="cad-ribbon">
           ${PRIMITIVE_BTNS.map(
-            (b) => `<button type="button" class="cad-prim-btn" data-add-prim="${b.type}">
+            (b) => `<button type="button" class="cad-prim-btn ${b.cta ? "cad-sketch-cta" : ""}" data-add-prim="${b.type}">
               <span>${b.ico}</span><small>${isEs() ? b.es : b.en}</small>
             </button>`
           ).join("")}
@@ -568,7 +956,13 @@ export function createCadStudio({
       if (!k || !st.templates[k]) return;
       st.features = deepClone(st.templates[k].features);
       st.selectedId = st.features[0]?.id || null;
-      st.projectName = (isEs() ? st.templates[k].name_es : st.templates[k].name_en).replace(/[^A-Za-z0-9 _-]/g, "").slice(0, 24);
+      st.projectName = (isEs() ? st.templates[k].name_es : st.templates[k].name_en)
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^A-Za-z0-9 _-]/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 24);
       st.viewMode = "design";
       st.csgStats = null;
       hostEl.querySelector("#cad-proj-name").value = st.projectName;
@@ -624,10 +1018,15 @@ export function createCadStudio({
 
     hostEl.querySelectorAll("[data-add-prim]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const nf = makeDefaultFeature(btn.dataset.addPrim);
+        const ptype = btn.dataset.addPrim;
+        const nf = makeDefaultFeature(ptype);
         st.features.push(nf);
         st.selectedId = nf.id;
         st.viewMode = "design";
+        if (ptype === "sketch_feature") {
+          openSketchEditorFor(nf, true);
+          return;
+        }
         updateModeButtons();
         renderFeatureTreeAndInspector();
         rebuildLive3DPrimitives();
@@ -682,7 +1081,7 @@ export function createCadStudio({
     const cntEl = hostEl.querySelector("#cad-feat-count");
     if (cntEl) cntEl.textContent = String(st.features.length);
 
-    const icoMap = Object.fromEntries(PRIMITIVE_BTNS.map((b) => [b.type, b.ico]));
+    const icoMap = { ...Object.fromEntries(PRIMITIVE_BTNS.map((b) => [b.type, b.ico])), sketch: "📋" };
     const opBadge = { join: "➕", cut: "➖", intersect: "✖️" };
 
     treeEl.innerHTML = st.features
@@ -697,6 +1096,7 @@ export function createCadStudio({
             <span class="cad-tree-ico">${icoMap[f.type] || "🧊"}</span>
             <span class="cad-tree-name">${f.name || f.type}</span>
             <div class="cad-tree-acts">
+              ${f.type === "sketch_feature" ? `<button type="button" data-tree-edit-sk="${f.id}" title="${L("Editar Boceto 2D", "Edit 2D Sketch")}">✏️</button>` : ""}
               <button type="button" data-tree-vis="${f.id}" title="Toggle">${f.visible === false ? "🙈" : "👁️"}</button>
               <button type="button" data-tree-dup="${f.id}" title="Duplicate">📋</button>
               <button type="button" data-tree-del="${f.id}" title="Delete">🗑️</button>
@@ -712,6 +1112,17 @@ export function createCadStudio({
         st.selectedId = row.dataset.treeSel;
         renderFeatureTreeAndInspector();
         rebuildLive3DPrimitives();
+      });
+      row.addEventListener("dblclick", (e) => {
+        if (e.target.closest("button")) return;
+        const f = st.features.find((x) => x.id === row.dataset.treeSel);
+        if (f && f.type === "sketch_feature") openSketchEditorFor(f, false);
+      });
+    });
+    treeEl.querySelectorAll("[data-tree-edit-sk]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const f = st.features.find((x) => x.id === b.dataset.treeEditSk);
+        if (f) openSketchEditorFor(f, false);
       });
     });
     treeEl.querySelectorAll("[data-tree-vis]").forEach((b) => {
@@ -834,6 +1245,74 @@ export function createCadStudio({
           ${numField("d", L("Alto Letra D", "Text D"), cur.d, 1, 6, 80)}
           ${numField("h", L("Relieve H", "Depth H"), cur.h, 0.4, 0.8, 20)}
         </div>`;
+    } else if (cur.type === "sketch_feature") {
+      const m3d = String(cur.mode_3d || "extrude").toLowerCase();
+      const entCount = (cur.entities || []).length;
+      const plane = String(cur.plane || "XY").toUpperCase();
+      const modeFields =
+        m3d === "revolve"
+          ? `<div class="cad-num-grid">
+               ${numField("revolve_deg", L("Ángulo Rev (°)", "Revolve Angle (°)"), cur.revolve_deg ?? 360, 15, 15, 360)}
+               ${numField("offset_mm", L("Offset 2D (mm)", "2D Offset (mm)"), cur.offset_mm || 0, 0.5, -10, 20)}
+             </div>
+             <div class="sk-mode-hint">💡 ${L("Gira el perfil 2D alrededor del eje vertical azul (U = 0).", "Revolves the 2D profile around the vertical blue axis (U = 0).")}</div>`
+          : m3d === "shell"
+          ? `<div class="cad-num-grid">
+               ${numField("h", L("Alto H (mm)", "Height H"), cur.h ?? 22, 1, 2, 220)}
+               ${numField("wall_mm", L("Pared (mm)", "Wall (mm)"), cur.wall_mm ?? 2.6, 0.2, 1, 15)}
+               ${numField("floor_mm", L("Piso (mm)", "Floor (mm)"), cur.floor_mm ?? 2.4, 0.2, 0.8, 25)}
+               ${numField("offset_mm", L("Offset 2D", "2D Offset"), cur.offset_mm || 0, 0.5, -10, 20)}
+             </div>`
+          : m3d === "loft"
+          ? `<div class="cad-num-grid">
+               ${numField("h", L("Alto H (mm)", "Height H"), cur.h ?? 24, 1, 2, 220)}
+               ${numField("top_scale", L("Escala Tapa", "Top Scale"), cur.top_scale ?? 0.65, 0.05, 0.2, 2.2)}
+               ${numField("offset_mm", L("Offset 2D", "2D Offset"), cur.offset_mm || 0, 0.5, -10, 20)}
+             </div>`
+          : `<div class="cad-num-grid">
+               ${numField("h", L("Extrusión H", "Extrude H"), cur.h ?? 10, 1, 1, 220)}
+               ${numField("taper_deg", L("Ángulo Taper°", "Taper Angle°"), cur.taper_deg || 0, 1, -35, 35)}
+               ${numField("chamfer_mm", L("Chaflán 45°", "45° Chamfer"), cur.chamfer_mm || 0, 0.2, 0, 12)}
+               ${numField("offset_mm", L("Offset 2D", "2D Offset"), cur.offset_mm || 0, 0.5, -10, 20)}
+             </div>`;
+
+      dimsHtml = `
+        <div class="cad-sketch-converter">
+          <div class="cad-sk-conv-head">
+            <div>
+              <strong>✏️ ${L("Boceto 2D Fusion", "Fusion 2D Sketch")}</strong>
+              <small>${entCount} ${L("trazos", "entities")} · ${L("Plano", "Plane")} ${plane}</small>
+            </div>
+            <button type="button" id="btn-cad-edit-sketch" class="btn-confirm-go cad-edit-sk-btn">
+              ✏️ ${L("Editar Boceto 2D", "Edit 2D Sketch")}
+            </button>
+          </div>
+
+          <div class="cad-sec-lbl">${L("🔄 Convertir Boceto 2D → 3D:", "🔄 Convert 2D Sketch → 3D:")}</div>
+          <div class="cad-mode3d-pills">
+            <button type="button" class="${m3d === "extrude" ? "active" : ""}" data-set-mode3d="extrude">⬆️ ${L("Extruir", "Extrude")}</button>
+            <button type="button" class="${m3d === "revolve" ? "active" : ""}" data-set-mode3d="revolve">🔄 ${L("Revolución", "Revolve")}</button>
+            <button type="button" class="${m3d === "shell" ? "active" : ""}" data-set-mode3d="shell">📦 ${L("Carcasa", "Shell")}</button>
+            <button type="button" class="${m3d === "loft" ? "active" : ""}" data-set-mode3d="loft">🔀 ${L("Loft", "Loft")}</button>
+          </div>
+
+          ${modeFields}
+
+          ${
+            m3d !== "revolve"
+              ? `<div class="cad-num-grid" style="margin-top:6px">
+                   <label class="cad-num-field">
+                     <span>${L("Plano de Boceto", "Sketch Plane")}</span>
+                     <select data-cf="plane">
+                       <option value="XY" ${plane === "XY" ? "selected" : ""}>XY (${L("Planta / Top", "Top")})</option>
+                       <option value="XZ" ${plane === "XZ" ? "selected" : ""}>XZ (${L("Frente / Front", "Front")})</option>
+                       <option value="YZ" ${plane === "YZ" ? "selected" : ""}>YZ (${L("Perfil / Right", "Right")})</option>
+                     </select>
+                   </label>
+                 </div>`
+              : ""
+          }
+        </div>`;
     } else if (cur.type === "sketch") {
       dimsHtml = `
         <div class="cad-sketch-box">
@@ -890,6 +1369,14 @@ export function createCadStudio({
         <button type="button" id="btn-cad-rot-zero">0°</button>
       </div>
 
+      <div class="cad-sec-lbl">${L("🔁 Matrices Fusion (Repetir Pieza/Barreno)", "🔁 Fusion Patterns (Repeat Feature)")}</div>
+      <div class="cad-pattern-row">
+        <input id="cad-pat-n" type="number" min="2" max="12" value="4" title="${L("Cantidad", "Count")}" />
+        <button type="button" id="btn-cad-pat-circ">🔁 ${L("Circular", "Circular")}</button>
+        <input id="cad-pat-step" type="number" min="4" max="120" value="20" title="${L("Paso mm", "Step mm")}" />
+        <button type="button" id="btn-cad-pat-rect">▦ ${L("Grid 2×2", "2×2 Grid")}</button>
+      </div>
+
       ${
         (cur.op || "join") === "join"
           ? `<div class="cad-spool-bar">
@@ -910,16 +1397,31 @@ export function createCadStudio({
     `;
 
     // Bind Inspector controls
+    const STR_SELECTS = new Set(["metric", "head_type", "plane", "mode_3d"]);
     inspEl.querySelectorAll("[data-cf]").forEach((inp) => {
       const handler = () => {
         const k = inp.dataset.cf;
-        cur[k] = inp.tagName === "SELECT" && (k === "metric" || k === "head_type") ? inp.value : Number(inp.value);
+        cur[k] = inp.tagName === "SELECT" && STR_SELECTS.has(k) ? inp.value : Number(inp.value);
         st.viewMode = "design";
         updateModeButtons();
         rebuildLive3DPrimitives();
       };
       inp.addEventListener("input", handler);
       inp.addEventListener("change", handler);
+    });
+
+    const btnEditSk = inspEl.querySelector("#btn-cad-edit-sketch");
+    if (btnEditSk) {
+      btnEditSk.addEventListener("click", () => openSketchEditorFor(cur, false));
+    }
+    inspEl.querySelectorAll("[data-set-mode3d]").forEach((b) => {
+      b.addEventListener("click", () => {
+        cur.mode_3d = b.dataset.setMode3d;
+        st.viewMode = "design";
+        updateModeButtons();
+        renderFeatureTreeAndInspector();
+        rebuildLive3DPrimitives();
+      });
     });
     inspEl.querySelectorAll("[data-cf-str]").forEach((inp) => {
       inp.addEventListener("input", () => {
@@ -980,6 +1482,42 @@ export function createCadStudio({
     inspEl.querySelector("#btn-cad-rot-zero").addEventListener("click", () => {
       cur.rx = 0; cur.ry = 0; cur.rz = 0;
       renderFeatureTreeAndInspector(); rebuildLive3DPrimitives();
+    });
+
+    // Matrices Fusion 360: Circular (alrededor del origen 0,0) y Rectangular (2x2 con paso mm)
+    inspEl.querySelector("#btn-cad-pat-circ").addEventListener("click", () => {
+      const n = Math.max(2, Math.min(12, Number(inspEl.querySelector("#cad-pat-n")?.value) || 4));
+      const x0 = Number(cur.x) || 0;
+      const y0 = Number(cur.y) || 0;
+      for (let k = 1; k < n; k++) {
+        const deg = (360 / n) * k;
+        const rad = (deg * Math.PI) / 180;
+        const cp = deepClone(cur);
+        cp.id = uid();
+        cp.name = `${cur.name || cur.type} (${k + 1}/${n})`;
+        cp.x = Math.round((x0 * Math.cos(rad) - y0 * Math.sin(rad)) * 10) / 10;
+        cp.y = Math.round((x0 * Math.sin(rad) + y0 * Math.cos(rad)) * 10) / 10;
+        cp.rz = Math.round((((Number(cur.rz) || 0) + deg) % 360) * 10) / 10;
+        st.features.push(cp);
+      }
+      renderFeatureTreeAndInspector();
+      rebuildLive3DPrimitives();
+      showToast(L(`🔁 Matriz Circular ×${n} creada`, `🔁 Created ${n}× Circular Pattern`), 2400);
+    });
+    inspEl.querySelector("#btn-cad-pat-rect").addEventListener("click", () => {
+      const step = Math.max(4, Math.min(120, Number(inspEl.querySelector("#cad-pat-step")?.value) || 20));
+      const offsets = [[step, 0], [0, step], [step, step]];
+      offsets.forEach(([dx, dy], idx) => {
+        const cp = deepClone(cur);
+        cp.id = uid();
+        cp.name = `${cur.name || cur.type} [G${idx + 2}]`;
+        cp.x = Math.round(((Number(cur.x) || 0) + dx) * 10) / 10;
+        cp.y = Math.round(((Number(cur.y) || 0) + dy) * 10) / 10;
+        st.features.push(cp);
+      });
+      renderFeatureTreeAndInspector();
+      rebuildLive3DPrimitives();
+      showToast(L(`▦ Matriz Grid 2×2 (paso ${step} mm) creada`, `▦ Created 2×2 Grid Pattern (${step} mm step)`), 2400);
     });
 
     // Editor interactivo de Boceto 2D en mm
@@ -1140,6 +1678,9 @@ export function createCadStudio({
 
   return {
     mount,
-    unmount: disposeViewport,
+    unmount: () => {
+      sketchEditor.unmount();
+      disposeViewport();
+    },
   };
 }

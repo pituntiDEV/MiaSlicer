@@ -313,6 +313,246 @@ def _sdf_polygon_2d_extrude(
     return np.hypot(np.maximum(d_xy, 0.0), np.maximum(d_z, 0.0)) + np.minimum(np.maximum(d_xy, d_z), 0.0)
 
 
+# =============================================================================
+# Motor de Bocetos 2D estilo Fusion 360 -> 3D (Extrude, Revolve, Shell, Loft)
+# =============================================================================
+
+
+def _sdf_2d_entity(ent: dict[str, Any], u: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """Evalúa el SDF 2D exacto de una entidad de boceto Fusion 360 (en mm)."""
+    kind = str(ent.get("kind", "rect")).lower()
+    cx = float(ent.get("cx", 0.0))
+    cy = float(ent.get("cy", 0.0))
+    ang = math.radians(float(ent.get("angle", 0.0) or 0.0))
+
+    du = u - cx
+    dv = v - cy
+    if abs(ang) > 1e-5 and kind != "polyline":
+        ca, sa = math.cos(ang), math.sin(ang)
+        lu = ca * du + sa * dv
+        lv = -sa * du + ca * dv
+    else:
+        lu, lv = du, dv
+
+    if kind == "rect":
+        hw = max(0.2, float(ent.get("w", 30.0)) * 0.5)
+        hh = max(0.2, float(ent.get("h", 20.0)) * 0.5)
+        r = max(0.0, min(float(ent.get("fillet", 0.0) or 0.0), hw - 0.05, hh - 0.05))
+        qx = np.abs(lu) - (hw - r)
+        qy = np.abs(lv) - (hh - r)
+        return np.hypot(np.maximum(qx, 0.0), np.maximum(qy, 0.0)) + np.minimum(np.maximum(qx, qy), 0.0) - r
+
+    if kind == "circle":
+        rad = max(0.2, float(ent.get("diam", 16.0)) * 0.5)
+        return np.hypot(lu, lv) - rad
+
+    if kind == "slot":
+        # Ranura estadio (centro a centro = len, ancho = w)
+        half_l = max(0.0, float(ent.get("len", 20.0)) * 0.5)
+        rad = max(0.3, float(ent.get("w", 8.0)) * 0.5)
+        px = np.clip(lu, -half_l, half_l)
+        return np.hypot(lu - px, lv) - rad
+
+    if kind == "polygon":
+        sides = max(3, min(12, int(ent.get("sides", 6) or 6)))
+        apothem = max(0.3, float(ent.get("diam", 20.0)) * 0.5)
+        d = np.full_like(lu, -1e9, dtype=np.float32)
+        for k in range(sides):
+            a = k * (2.0 * math.pi / sides)
+            d = np.maximum(d, lu * math.cos(a) + lv * math.sin(a) - apothem)
+        return d
+
+    if kind == "polyline":
+        pts = [(float(p[0]), float(p[1])) for p in (ent.get("points") or []) if len(p) >= 2]
+        if len(pts) < 3:
+            return np.full_like(u, 1e6, dtype=np.float32)
+        n = len(pts)
+        min_d2 = np.full_like(u, 1e18, dtype=np.float32)
+        inside = np.zeros(u.shape, dtype=bool)
+        for i in range(n):
+            ax, ay = pts[i]
+            bx, by = pts[(i + 1) % n]
+            ex, ey = bx - ax, by - ay
+            wx, wy = u - ax, v - ay
+            l2 = ex * ex + ey * ey + 1e-12
+            t = np.clip((wx * ex + wy * ey) / l2, 0.0, 1.0)
+            dx = wx - ex * t
+            dy = wy - ey * t
+            min_d2 = np.minimum(min_d2, dx * dx + dy * dy)
+            cond_y = (ay > v) != (by > v)
+            x_int = ax + (v - ay) * (bx - ax) / ((by - ay) if abs(by - ay) > 1e-9 else 1e-9)
+            inside ^= cond_y & (u < x_int)
+        return np.where(inside, -1.0, 1.0) * np.sqrt(np.maximum(min_d2, 0.0))
+
+    return np.full_like(u, 1e6, dtype=np.float32)
+
+
+def _sketch_entities_bounds_2d(
+    entities: list[dict[str, Any]], offset_mm: float = 0.0
+) -> tuple[float, float, float, float]:
+    """Devuelve (u_min, u_max, v_min, v_max) del perfil 2D completo del boceto."""
+    adds = [e for e in (entities or []) if str(e.get("role", "add")).lower() != "hole"]
+    if not adds:
+        adds = list(entities or [])
+    if not adds:
+        return (-20.0, 20.0, -15.0, 15.0)
+
+    umin, umax, vmin, vmax = 1e9, -1e9, 1e9, -1e9
+    for e in adds:
+        kind = str(e.get("kind", "rect")).lower()
+        cx, cy = float(e.get("cx", 0.0)), float(e.get("cy", 0.0))
+        if kind == "rect":
+            hw = float(e.get("w", 30.0)) * 0.5
+            hh = float(e.get("h", 20.0)) * 0.5
+            rad = math.hypot(hw, hh) if abs(float(e.get("angle", 0.0) or 0.0)) > 1e-3 else None
+            if rad is not None:
+                umin, umax = min(umin, cx - rad), max(umax, cx + rad)
+                vmin, vmax = min(vmin, cy - rad), max(vmax, cy + rad)
+            else:
+                umin, umax = min(umin, cx - hw), max(umax, cx + hw)
+                vmin, vmax = min(vmin, cy - hh), max(vmax, cy + hh)
+        elif kind == "circle":
+            r = float(e.get("diam", 16.0)) * 0.5
+            umin, umax = min(umin, cx - r), max(umax, cx + r)
+            vmin, vmax = min(vmin, cy - r), max(vmax, cy + r)
+        elif kind == "slot":
+            r = float(e.get("len", 20.0)) * 0.5 + float(e.get("w", 8.0)) * 0.5
+            umin, umax = min(umin, cx - r), max(umax, cx + r)
+            vmin, vmax = min(vmin, cy - r), max(vmax, cy + r)
+        elif kind == "polygon":
+            sides = max(3, int(e.get("sides", 6) or 6))
+            r = (float(e.get("diam", 20.0)) * 0.5) / max(0.2, math.cos(math.pi / sides))
+            umin, umax = min(umin, cx - r), max(umax, cx + r)
+            vmin, vmax = min(vmin, cy - r), max(vmax, cy + r)
+        elif kind == "polyline":
+            pts = [(float(p[0]), float(p[1])) for p in (e.get("points") or []) if len(p) >= 2]
+            if pts:
+                umin = min(umin, min(p[0] for p in pts))
+                umax = max(umax, max(p[0] for p in pts))
+                vmin = min(vmin, min(p[1] for p in pts))
+                vmax = max(vmax, max(p[1] for p in pts))
+
+    if umin > umax:
+        return (-20.0, 20.0, -15.0, 15.0)
+    pad = max(0.0, float(offset_mm or 0.0))
+    return (umin - pad, umax + pad, vmin - pad, vmax + pad)
+
+
+def _eval_sketch_2d_sdf(
+    entities: list[dict[str, Any]],
+    u: np.ndarray,
+    v: np.ndarray,
+    offset_mm: float = 0.0,
+) -> np.ndarray:
+    """Combina todas las entidades de un boceto 2D (Unir perfiles + Cortar huecos + Offset)."""
+    d = np.full_like(u, 1e6, dtype=np.float32)
+    has_add = False
+    for ent in entities or []:
+        if str(ent.get("role", "add")).lower() != "hole":
+            de = _sdf_2d_entity(ent, u, v)
+            d = de if not has_add else np.minimum(d, de)
+            has_add = True
+    if not has_add:
+        return d
+    if abs(float(offset_mm or 0.0)) > 1e-4:
+        d = d - np.float32(offset_mm)
+    for ent in entities or []:
+        if str(ent.get("role", "add")).lower() == "hole":
+            dh = _sdf_2d_entity(ent, u, v)
+            d = np.maximum(d, -dh)
+    return d
+
+
+def _eval_sketch_feature_3d_sdf(
+    feat: dict[str, Any],
+    lx: np.ndarray,
+    ly: np.ndarray,
+    lz: np.ndarray,
+) -> np.ndarray:
+    """
+    Convierte un Boceto 2D Fusion 360 en sólido 3D según operación:
+      - 'extrude': Extrusión con ángulo de desmoldeo (taper_deg) y chaflán opcional (chamfer_mm)
+      - 'revolve': Revolución 360° (o parcial) alrededor del eje vertical Z (poleas, perillas, vasos!)
+      - 'shell':   Vaciado / Carcasa hueca con espesor de pared (wall_mm) y piso (floor_mm)
+      - 'loft':    Extrusión con escala superior progresiva (top_scale)
+    """
+    entities = feat.get("entities") or []
+    mode = str(feat.get("mode_3d", "extrude")).lower()
+    plane = str(feat.get("plane", "XY")).upper()
+    offset_mm = float(feat.get("offset_mm", 0.0) or 0.0)
+    umin, umax, vmin, vmax = _sketch_entities_bounds_2d(entities, offset_mm)
+    uc = 0.5 * (umin + umax)
+    vc = 0.5 * (vmin + vmax)
+
+    # --- REVOLVE (360° o parcial alrededor del eje Z usando u = radio >= 0, v = altura) ---
+    if mode == "revolve":
+        r = np.hypot(lx, ly)
+        # Mapear lz centrado en 0 -> v en [vmin..vmax]
+        v_coord = lz + vc
+        d_rev = _eval_sketch_2d_sdf(entities, r, v_coord, offset_mm)
+        rev_deg = max(15.0, min(360.0, float(feat.get("revolve_deg", 360.0) or 360.0)))
+        if rev_deg < 359.5:
+            rev_rad = math.radians(rev_deg)
+            # Sector angular [0 .. rev_rad]:
+            # Inicio theta=0: dentro si ly >= 0 -> SDF = -ly
+            # Fin theta=rev_rad: normal exterior = (-sin(rev_rad), cos(rev_rad))
+            d_ang_start = -ly
+            d_ang_end = (-math.sin(rev_rad)) * lx + (math.cos(rev_rad)) * ly
+            if rev_deg <= 180.0:
+                d_wedge = np.maximum(d_ang_start, d_ang_end)
+            else:
+                d_wedge = np.minimum(d_ang_start, d_ang_end)
+            d_rev = np.maximum(d_rev, d_wedge)
+        return d_rev
+
+    # Mapear plano de boceto (XY, XZ o YZ) a coordenadas locales (u, v, w_axis)
+    h = max(0.8, float(feat.get("h", 12.0)))
+    if plane == "XZ":
+        u_c, v_c, w_ax = lx + uc, lz + vc, ly
+    elif plane == "YZ":
+        u_c, v_c, w_ax = ly + uc, lz + vc, lx
+    else:
+        u_c, v_c, w_ax = lx + uc, ly + vc, lz
+
+    w_from_bot = w_ax + h * 0.5
+    d_w = np.abs(w_ax) - h * 0.5
+
+    # --- LOFT (Escala progresiva de base 1.0 a top_scale) ---
+    if mode == "loft":
+        top_sc = max(0.2, min(2.2, float(feat.get("top_scale", 0.65) or 0.65)))
+        frac = np.clip(w_from_bot / max(h, 0.1), 0.0, 1.0)
+        sc = 1.0 + (top_sc - 1.0) * frac
+        u_s = uc + (u_c - uc) / sc
+        v_s = vc + (v_c - vc) / sc
+        d_2d = _eval_sketch_2d_sdf(entities, u_s, v_s, offset_mm) * sc
+        return np.hypot(np.maximum(d_2d, 0.0), np.maximum(d_w, 0.0)) + np.minimum(np.maximum(d_2d, d_w), 0.0)
+
+    # --- SHELL (Carcasa hueca con pared wall_mm y piso floor_mm desde cualquier boceto 2D!) ---
+    if mode == "shell":
+        wall = max(1.0, min(15.0, float(feat.get("wall_mm", 2.6) or 2.6)))
+        floor_t = max(0.8, min(h - 1.0, float(feat.get("floor_mm", 2.4) or 2.4)))
+        d_2d = _eval_sketch_2d_sdf(entities, u_c, v_c, offset_mm)
+        d_outer = np.hypot(np.maximum(d_2d, 0.0), np.maximum(d_w, 0.0)) + np.minimum(np.maximum(d_2d, d_w), 0.0)
+        # Cavidad interior desplazada hacia adentro (+wall) desde z = floor_t hasta arriba abierto
+        d_in_2d = d_2d + np.float32(wall)
+        d_in_bot = np.float32(floor_t) - w_from_bot
+        d_cavity = np.maximum(d_in_2d, d_in_bot)
+        return np.maximum(d_outer, -d_cavity)
+
+    # --- EXTRUDE (Estándar + Taper Angle + Chamfer 45° opcional) ---
+    taper_deg = max(-35.0, min(35.0, float(feat.get("taper_deg", 0.0) or 0.0)))
+    chamfer = max(0.0, min(h * 0.4, float(feat.get("chamfer_mm", 0.0) or 0.0)))
+    d_2d = _eval_sketch_2d_sdf(entities, u_c, v_c, offset_mm)
+    if abs(taper_deg) > 0.1:
+        taper_shift = w_from_bot * math.tan(math.radians(taper_deg))
+        d_2d = d_2d - np.float32(taper_shift)
+    d_ext = np.hypot(np.maximum(d_2d, 0.0), np.maximum(d_w, 0.0)) + np.minimum(np.maximum(d_2d, d_w), 0.0)
+    if chamfer > 0.05:
+        d_cham = (d_2d + d_w + np.float32(chamfer)) * np.float32(0.70710678)
+        d_ext = np.maximum(d_ext, d_cham)
+    return d_ext
+
+
 def _sdf_text_3d(
     lx: np.ndarray,
     ly: np.ndarray,
@@ -407,6 +647,35 @@ def _feature_dims_and_bounds(feat: dict[str, Any]) -> tuple[float, float, float,
         w = max(2.0, max(xs) - min(xs))
         d = max(2.0, max(ys) - min(ys))
         h = max(1.0, float(feat.get("h", 10.0)))
+    elif ft == "sketch_feature":
+        entities = feat.get("entities") or []
+        mode = str(feat.get("mode_3d", "extrude")).lower()
+        plane = str(feat.get("plane", "XY")).upper()
+        offset_mm = float(feat.get("offset_mm", 0.0) or 0.0)
+        umin, umax, vmin, vmax = _sketch_entities_bounds_2d(entities, offset_mm)
+        span_u = max(2.0, umax - umin)
+        span_v = max(2.0, vmax - vmin)
+        if mode == "revolve":
+            rmax = max(abs(umin), abs(umax), 2.0)
+            w = d = rmax * 2.0
+            h = span_v
+        else:
+            ext_h = max(1.0, float(feat.get("h", 12.0)))
+            extra = 0.0
+            if mode == "extrude":
+                td = float(feat.get("taper_deg", 0.0) or 0.0)
+                if td > 0.1:
+                    extra = ext_h * math.tan(math.radians(min(35.0, td))) * 2.0
+            elif mode == "loft":
+                ts = max(1.0, float(feat.get("top_scale", 1.0) or 1.0))
+                span_u *= ts
+                span_v *= ts
+            if plane == "XZ":
+                w, d, h = span_u + extra, ext_h, span_v + extra
+            elif plane == "YZ":
+                w, d, h = ext_h, span_u + extra, span_v + extra
+            else:
+                w, d, h = span_u + extra, span_v + extra, ext_h
     else:
         w = d = h = 20.0
 
@@ -477,6 +746,8 @@ def _eval_feature_sdf(
         return _sdf_text_3d(lx, ly, lz, str(feat.get("text", "CAD")), w, d, h)
     if ft == "sketch":
         return _sdf_polygon_2d_extrude(lx, ly, lz, feat.get("points") or [], h)
+    if ft == "sketch_feature":
+        return _eval_sketch_feature_3d_sdf(feat, lx, ly, lz)
     return _sdf_box_xy_fillet(lx, ly, lz, w, d, h, 0.0)
 
 
@@ -561,7 +832,7 @@ def _extract_marching_tetrahedra(
         def interp_edge(i_in: int, i_out: int) -> np.ndarray:
             d0 = sv[:, i_in]
             d1 = sv[:, i_out]
-            t = (-d0 / (d1 - d0))[:, None]
+            t = np.clip(-d0 / (d1 - d0), np.float32(0.005), np.float32(0.995))[:, None]
             return sp[:, i_in, :] + t * (sp[:, i_out, :] - sp[:, i_in, :])
 
         # Color tomado del primer vértice interior del tetraedro
@@ -720,6 +991,70 @@ def build_cad_model(
 
 
 CAD_TEMPLATES: dict[str, dict[str, Any]] = {
+    "sketch_flange": {
+        "name_en": "Sketch -> Extrude Mounting Plate",
+        "name_es": "Boceto -> Extrusión (Placa con Ranuras)",
+        "icon": "✏️",
+        "features": [
+            {
+                "id": "sk1", "name": "Sketch 1 -> Extrude", "type": "sketch_feature", "op": "join",
+                "plane": "XY", "mode_3d": "extrude", "h": 8, "taper_deg": 0, "chamfer_mm": 0.8,
+                "offset_mm": 0, "x": 0, "y": 0, "z": 0, "rx": 0, "ry": 0, "rz": 0, "spool": 1, "visible": True,
+                "entities": [
+                    {"id": "e1", "kind": "rect", "role": "add", "cx": 0, "cy": 0, "w": 68, "h": 42, "fillet": 8, "angle": 0},
+                    {"id": "e2", "kind": "circle", "role": "hole", "cx": 0, "cy": 0, "diam": 18, "angle": 0},
+                    {"id": "e3", "kind": "slot", "role": "hole", "cx": -22, "cy": 0, "len": 14, "w": 5.2, "angle": 90},
+                    {"id": "e4", "kind": "slot", "role": "hole", "cx": 22, "cy": 0, "len": 14, "w": 5.2, "angle": 90},
+                ],
+            },
+            {
+                "id": "sk2", "name": "Sketch 2 -> Center Boss", "type": "sketch_feature", "op": "join",
+                "plane": "XY", "mode_3d": "extrude", "h": 14, "taper_deg": -4, "chamfer_mm": 0.6,
+                "offset_mm": 0, "x": 0, "y": 0, "z": 6, "rx": 0, "ry": 0, "rz": 0, "spool": 2, "visible": True,
+                "entities": [
+                    {"id": "e5", "kind": "circle", "role": "add", "cx": 0, "cy": 0, "diam": 28, "angle": 0},
+                    {"id": "e6", "kind": "circle", "role": "hole", "cx": 0, "cy": 0, "diam": 18, "angle": 0},
+                ],
+            },
+        ],
+    },
+    "sketch_pulley_revolve": {
+        "name_en": "Sketch -> 360° Revolve Pulley / Knob",
+        "name_es": "Boceto -> Revolución 360° (Polea/Perilla)",
+        "icon": "🔄",
+        "features": [
+            {
+                "id": "sk1", "name": "Sketch 1 -> Revolve 360°", "type": "sketch_feature", "op": "join",
+                "plane": "XZ", "mode_3d": "revolve", "revolve_deg": 360,
+                "offset_mm": 0, "x": 0, "y": 0, "z": 0, "rx": 0, "ry": 0, "rz": 0, "spool": 1, "visible": True,
+                "entities": [
+                    {
+                        "id": "e1", "kind": "polyline", "role": "add",
+                        "points": [[6, 0], [22, 0], [22, 4], [16, 8], [16, 12], [22, 16], [22, 20], [11, 20], [11, 24], [6, 24]],
+                    },
+                ],
+            },
+        ],
+    },
+    "sketch_shell_case": {
+        "name_en": "Sketch -> Shell Custom Enclosure",
+        "name_es": "Boceto -> Carcasa Hueca (Shell)",
+        "icon": "📦",
+        "features": [
+            {
+                "id": "sk1", "name": "Sketch 1 -> Shell Housing", "type": "sketch_feature", "op": "join",
+                "plane": "XY", "mode_3d": "shell", "h": 24, "wall_mm": 2.8, "floor_mm": 2.4,
+                "offset_mm": 0, "x": 0, "y": 0, "z": 0, "rx": 0, "ry": 0, "rz": 0, "spool": 1, "visible": True,
+                "entities": [
+                    {"id": "e1", "kind": "rect", "role": "add", "cx": 0, "cy": 0, "w": 64, "h": 44, "fillet": 9, "angle": 0},
+                    {"id": "e2", "kind": "circle", "role": "add", "cx": -34, "cy": 0, "diam": 16, "angle": 0},
+                    {"id": "e3", "kind": "circle", "role": "add", "cx": 34, "cy": 0, "diam": 16, "angle": 0},
+                    {"id": "e4", "kind": "circle", "role": "hole", "cx": -34, "cy": 0, "diam": 4.4, "angle": 0},
+                    {"id": "e5", "kind": "circle", "role": "hole", "cx": 34, "cy": 0, "diam": 4.4, "angle": 0},
+                ],
+            },
+        ],
+    },
     "l_bracket": {
         "name_en": "L-Bracket (M4 Holes)",
         "name_es": "Escuadra en L (Barrenos M4)",

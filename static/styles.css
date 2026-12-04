@@ -4758,3 +4758,326 @@ button, input, textarea {
     right: auto;
   }
 }
+
+/* =========================================================================
+   FUSION 360 2D SKETCH EDITOR & SKETCH-TO-3D CONVERTER (MiaCAD Pro v2.5)
+   ========================================================================= */
+.cad-prim-btn.cad-sketch-cta {
+  background: linear-gradient(135deg, #2563eb, #4f46e5);
+  color: #fff;
+  border-color: #1d4ed8;
+  box-shadow: 0 3px 10px rgba(37, 99, 235, 0.28);
+}
+
+.cad-prim-btn.cad-sketch-cta small {
+  color: #fff;
+  font-weight: 900;
+}
+
+.cad-prim-btn.cad-sketch-cta:hover {
+  filter: brightness(1.07);
+}
+
+.cad-prim-btn.active-tool {
+  background: linear-gradient(135deg, #4f46e5, #7c3aed);
+  color: #fff;
+  border-color: #4338ca;
+  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.3);
+}
+
+.cad-prim-btn.active-tool small {
+  color: #fff;
+}
+
+.cad-prim-btn.active-hole {
+  background: #fff1f2;
+  color: #be123c;
+  border-color: #fb7185;
+}
+
+.cad-sketch-converter {
+  background: linear-gradient(180deg, #f3f7ff, #f8f5ff);
+  border: 2px solid #bfdbfe;
+  border-radius: 13px;
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.cad-sk-conv-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cad-sk-conv-head strong {
+  display: block;
+  font-size: 12.5px;
+  color: #1e3a8a;
+}
+
+.cad-sk-conv-head small {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.cad-edit-sk-btn {
+  padding: 6px 11px !important;
+  font-size: 12px !important;
+  border-radius: 10px !important;
+  white-space: nowrap;
+}
+
+.cad-mode3d-pills {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.cad-mode3d-pills button {
+  border: 1.5px solid #c7d7f8;
+  background: #fff;
+  color: var(--ink);
+  border-radius: 9px;
+  padding: 6px 4px;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cad-mode3d-pills button:hover {
+  border-color: #3b82f6;
+  background: #eff6ff;
+}
+
+.cad-mode3d-pills button.active {
+  background: linear-gradient(135deg, #2563eb, #4f46e5);
+  color: #fff;
+  border-color: #1d4ed8;
+}
+
+.sk-mode-hint {
+  font-size: 11px;
+  font-weight: 700;
+  color: #1d4ed8;
+  background: #eff6ff;
+  border: 1.5px dashed #93c5fd;
+  border-radius: 9px;
+  padding: 5px 8px;
+}
+
+.cad-pattern-row {
+  display: grid;
+  grid-template-columns: 50px 1fr 56px 1fr;
+  gap: 5px;
+  align-items: center;
+}
+
+.cad-pattern-row input {
+  width: 100%;
+  border: 2px solid var(--border);
+  border-radius: 9px;
+  padding: 5px 5px;
+  font-size: 12.5px;
+  font-weight: 800;
+  text-align: center;
+  color: var(--ink);
+  background: #fff;
+}
+
+.cad-pattern-row button {
+  border: 1.5px solid #c7d2fe;
+  background: #eef2ff;
+  color: #3730a3;
+  border-radius: 9px;
+  padding: 6px 5px;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cad-pattern-row button:hover {
+  background: #e0e7ff;
+  border-color: #6366f1;
+}
+
+/* 2D Sketch Editor Full Workspace */
+.sk-editor-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sk-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: linear-gradient(135deg, #eff6ff, #f5f3ff);
+  border: 2px solid #bfdbfe;
+  border-radius: 14px;
+  padding: 8px 10px;
+}
+
+.sk-header-left,
+.sk-header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sk-badge {
+  background: linear-gradient(135deg, #2563eb, #4f46e5);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 900;
+  padding: 4px 10px;
+  border-radius: 999px;
+  letter-spacing: 0.3px;
+}
+
+.sk-tools-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  background: #f8faff;
+  border: 2px solid #dbeafe;
+  border-radius: 13px;
+  padding: 6px;
+}
+
+.sk-sep {
+  width: 2px;
+  height: 24px;
+  background: #cbd5e1;
+  margin: 0 2px;
+  border-radius: 2px;
+}
+
+.sk-canvas-wrap {
+  position: relative;
+  width: 100%;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 2px solid #93c5fd;
+  background: #f8fbff;
+}
+
+#fusion-sketch-canvas {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 600 / 440;
+  display: block;
+  touch-action: none;
+}
+
+.sk-coord-pill {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  background: rgba(15, 23, 42, 0.84);
+  color: #f8fafc;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+.sk-pts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 150px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.sk-pt-row {
+  display: grid;
+  grid-template-columns: 28px 1fr 1fr 28px;
+  gap: 4px;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+.sk-pt-row input {
+  width: 100%;
+  border: 1.5px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 5px;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ink);
+  background: #fff;
+}
+
+.sk-pt-row button {
+  border: none;
+  background: #fee2e2;
+  color: #b91c1c;
+  border-radius: 7px;
+  padding: 4px 0;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+@media (max-width: 880px) {
+  .sk-tools-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .sk-tools-bar .cad-prim-btn {
+    flex-shrink: 0;
+  }
+
+  .sk-sep {
+    flex-shrink: 0;
+  }
+
+  .sk-header-bar {
+    padding: 7px 8px;
+  }
+
+  .sk-header-right {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .sk-header-right #btn-sk-finish {
+    flex: 1;
+  }
+
+  .cad-pattern-row input,
+  .sk-pt-row input {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 540px) {
+  .cad-mode3d-pills {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cad-pattern-row {
+    grid-template-columns: 54px 1fr;
+  }
+}
