@@ -69,6 +69,19 @@ if ((Test-Path $VenvPy) -and (Test-Path $ReqFile)) {
     & $VenvPy -m pip install -r $ReqFile --disable-pip-version-check --quiet
 }
 
+# Cerrar cualquier instancia vieja de MiaSlicer en segundo plano para que cargue la nueva version
+try {
+    $conns = Get-NetTCPConnection -LocalPort 8420 -State Listen -ErrorAction SilentlyContinue
+    foreach ($c in $conns) {
+        $p = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $c.OwningProcess) -ErrorAction SilentlyContinue
+        if ($p -and $p.CommandLine -like "*app.py*") {
+            Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+            Write-Host "[OK] Se cerro la version anterior en segundo plano para aplicar la actualizacion." -ForegroundColor Yellow
+        }
+    }
+} catch {}
+
 Write-Host ""
 Write-Host "LISTO! MiaSlicer esta actualizado a la ultima version." -ForegroundColor Green
+Write-Host "Ahora abre MiaSlicer desde el icono del Escritorio." -ForegroundColor White
 exit 0

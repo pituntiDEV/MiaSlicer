@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import mimetypes
 import os
@@ -74,6 +75,23 @@ STATIC_DIR = ROOT_DIR / "static"
 CONFIG_PATH = ROOT_DIR / "config.json"
 UPLOADS_DIR = WORKSPACE_DIR / "uploads"
 PREVIEW_STL_PATH = WORKSPACE_DIR / "preview.stl"
+APP_VERSION = "2.2"
+
+
+def _compute_backend_fingerprint() -> str:
+    """Huella corta del código backend cargado en memoria para detectar actualizaciones."""
+    h = hashlib.sha1()
+    files = [ROOT_DIR / "app.py"] + sorted((ROOT_DIR / "core").glob("*.py"))
+    for fp in files:
+        try:
+            h.update(fp.name.encode("utf-8"))
+            h.update(fp.read_bytes())
+        except Exception:
+            pass
+    return f"{APP_VERSION}-{h.hexdigest()[:8]}"
+
+
+APP_BUILD = _compute_backend_fingerprint()
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "language": "en",
@@ -486,6 +504,15 @@ async def asgi_app(scope: dict[str, Any], receive, send) -> None:
             )
             return
 
+        if method == "POST" and path == "/api/shutdown":
+            client_host = (scope.get("client") or ("", 0))[0]
+            if client_host in ("127.0.0.1", "::1", "localhost"):
+                await _send_json(send, 200, {"ok": True, "restarting": True})
+                threading.Timer(0.15, lambda: os._exit(0)).start()
+                return
+            await _send_json(send, 403, {"error": "Local shutdown only"})
+            return
+
         if method == "GET" and path == "/api/config":
             cfg = load_config()
             lang = _resolve_lang(None, query_params, cfg)
@@ -494,6 +521,8 @@ async def asgi_app(scope: dict[str, Any], receive, send) -> None:
                 200,
                 {
                     "app": "MiaSlicer",
+                    "version": APP_VERSION,
+                    "build": APP_BUILD,
                     "config": cfg,
                     "beds": PRINTER_BEDS,
                     "material_presets": MATERIAL_PRESETS,
@@ -1106,12 +1135,84 @@ def _open_app_window(url: str) -> None:
     threading.Thread(target=_maximize_miaslicer_window, daemon=True).start()
 
 
-def _is_already_running(host: str, port: int) -> bool:
+def _check_running_instance(host: str, port: int) -> str:
+    """Devuelve 'none', 'current' o 'outdated' según el servidor MiaSlicer activo en host:port."""
     try:
         r = httpx.get(f"http://{host}:{port}/api/config", timeout=0.8)
-        return r.status_code == 200 and r.json().get("app") == "MiaSlicer"
+        if r.status_code == 200:
+            data = r.json()
+            if data.get("app") == "MiaSlicer":
+                if data.get("version") == APP_VERSION and data.get("build") == APP_BUILD:
+                    return "current"
+                return "outdated"
     except Exception:
-        return False
+        pass
+    return "none"
+
+
+def _stop_outdated_instance(host: str, port: int) -> None:
+    """Cierra limpiamente una instancia anterior de MiaSlicer para cargar la nueva versión."""
+    shutdown_accepted = False
+    try:
+        r = httpx.post(f"http://{host}:{port}/api/shutdown", timeout=1.0)
+        shutdown_accepted = r.status_code == 200
+    except Exception:
+        pass
+    if shutdown_accepted:
+        deadline = time.time() + 2.0
+        while time.time() < deadline:
+            if _check_running_instance(host, port) == "none":
+                return
+            time.sleep(0.12)
+    # Respaldo rápido en Windows si la versión vieja aún no tenía /api/shutdown
+    if os.name == "nt":
+        no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        try:
+            ns = subprocess.run(
+                ["netstat", "-ano", "-p", "tcp"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                creationflags=no_win,
+            )
+            pids: set[int] = set()
+            port_suffix = f":{int(port)}"
+            for line in (ns.stdout or "").splitlines():
+                parts = line.split()
+                if (
+                    len(parts) >= 5
+                    and parts[0].upper() == "TCP"
+                    and parts[1].endswith(port_suffix)
+                    and parts[2].endswith(":0")
+                    and parts[-1].isdigit()
+                ):
+                    pid = int(parts[-1])
+                    if pid > 0 and pid != os.getpid():
+                        pids.add(pid)
+            for pid in pids:
+                tl = subprocess.run(
+                    ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    creationflags=no_win,
+                )
+                first_col = (tl.stdout or "").strip().split(",")[0].strip('"').lower()
+                if first_col.startswith("python"):
+                    subprocess.run(
+                        ["taskkill", "/PID", str(pid), "/F"],
+                        capture_output=True,
+                        timeout=5,
+                        creationflags=no_win,
+                    )
+            deadline2 = time.time() + 2.0
+            while time.time() < deadline2:
+                if _check_running_instance(host, port) == "none":
+                    break
+                time.sleep(0.12)
+            time.sleep(0.15)
+        except Exception:
+            pass
 
 
 def _pick_free_port(host: str, preferred: int) -> int:
@@ -1149,11 +1250,15 @@ def main() -> None:
     bind_host = args.host or ("0.0.0.0" if allow_lan else "127.0.0.1")
     local_host = "127.0.0.1" if bind_host in ("0.0.0.0", "::", "") else bind_host
 
-    if _is_already_running(local_host, preferred_port):
+    running_state = _check_running_instance(local_host, preferred_port)
+    if running_state == "current":
         if not args.no_browser:
             _open_app_window(f"http://{local_host}:{preferred_port}")
-        print(f"MiaSlicer ya está abierto en http://{local_host}:{preferred_port}")
+        print(f"MiaSlicer v{APP_VERSION} ya está abierto en http://{local_host}:{preferred_port}")
         return
+    if running_state == "outdated":
+        print(f"Detectada versión anterior de MiaSlicer en puerto {preferred_port}, reiniciando...")
+        _stop_outdated_instance(local_host, preferred_port)
 
     port = _pick_free_port(local_host, preferred_port)
     STATE.active_port = port
