@@ -6,6 +6,8 @@
  *  - Tab 3: Taller y Cámara (Inventario de Carretes + Costo Real, Cámara en Vivo, Alertas Telegram/Web)
  */
 
+import { createCadStudio } from "./cad_studio.js";
+
 const PRO_MAKERS = [
   { id: "colorforge", ico: "🎨", en: "ColorForge 4C", es: "ColorForge 4C" },
   { id: "flexi", ico: "🐍", en: "Flexi 3D", es: "Flexi 3D" },
@@ -39,7 +41,7 @@ export function createProLabController({
 
   // Estado persistente durante la sesión
   const ps = {
-    section: "engineering", // "engineering" | "slicer" | "workshop"
+    section: "cad", // "cad" | "engineering" | "slicer" | "workshop"
     maker: "colorforge",
 
     // 1. ColorForge
@@ -126,6 +128,19 @@ export function createProLabController({
 
   let camTimer = null;
 
+  const cadStudio = createCadStudio({
+    apiJson,
+    getLang,
+    getPrinterId,
+    getSpoolColors,
+    setBusy,
+    showToast,
+    onSendToMiaSlicer: async (summary) => {
+      close();
+      await onModelLoaded(summary);
+    },
+  });
+
   function stopCamTimer() {
     if (camTimer) {
       clearInterval(camTimer);
@@ -151,6 +166,7 @@ export function createProLabController({
     mainTabs.forEach((btn) => {
       const sec = btn.dataset.proSection;
       btn.classList.toggle("active", sec === ps.section);
+      if (sec === "cad") btn.textContent = L("📐 Diseño CAD 3D", "📐 CAD 3D Studio");
       if (sec === "engineering") btn.textContent = L("🛠️ Ingeniería 3D", "🛠️ 3D Engineering");
       if (sec === "slicer") btn.textContent = L("🧠 Slicer Pro", "🧠 Slicer Pro");
       if (sec === "workshop") btn.textContent = L("📊 Taller y Cámara", "📊 Workshop & Cam");
@@ -166,11 +182,14 @@ export function createProLabController({
   // =========================================================================
   function render() {
     stopCamTimer();
+    cadStudio.unmount();
     syncSectionTabs();
     bodyEl.innerHTML = "";
     bodyEl.scrollTop = 0;
 
-    if (ps.section === "engineering") {
+    if (ps.section === "cad") {
+      cadStudio.mount(bodyEl);
+    } else if (ps.section === "engineering") {
       renderEngineeringTab();
     } else if (ps.section === "slicer") {
       renderSlicerProTab();
@@ -1373,6 +1392,7 @@ export function createProLabController({
 
   function close() {
     stopCamTimer();
+    cadStudio.unmount();
     modal.classList.add("hidden");
   }
 

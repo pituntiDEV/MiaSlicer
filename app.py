@@ -28,6 +28,15 @@ import httpx
 import uvicorn
 
 from core.advanced_makers import create_advanced_model
+from core.cad_engine import (
+    CAD_TEMPLATES,
+    METRIC_SPECS,
+    build_cad_model,
+    delete_cad_project,
+    list_cad_projects,
+    load_cad_project,
+    save_cad_project,
+)
 from core.advanced_slicer import (
     analyze_model_orientation,
     apply_orientation_to_model,
@@ -92,7 +101,8 @@ STATIC_DIR = ROOT_DIR / "static"
 CONFIG_PATH = ROOT_DIR / "config.json"
 UPLOADS_DIR = WORKSPACE_DIR / "uploads"
 PREVIEW_STL_PATH = WORKSPACE_DIR / "preview.stl"
-APP_VERSION = "2.3"
+CAD_PREVIEW_STL_PATH = WORKSPACE_DIR / "cad_preview.stl"
+APP_VERSION = "2.4"
 
 
 def _compute_backend_fingerprint() -> str:
@@ -1314,6 +1324,123 @@ async def asgi_app(scope: dict[str, Any], receive, send) -> None:
             photo, _, _ = await asyncio.to_thread(fetch_camera_snapshot, pid, cfg)
             res = await asyncio.to_thread(send_telegram_alert, message, photo)
             await _send_json(send, 200, res)
+            return
+
+        # ---- API MiaCAD 3D (Diseño CAD Paramétrico estilo Fusion 360 dentro de Avanzado) ----
+        if method == "GET" and path == "/api/cad/templates":
+            projects = await asyncio.to_thread(list_cad_projects)
+            await _send_json(
+                send,
+                200,
+                {
+                    "templates": CAD_TEMPLATES,
+                    "metric_specs": METRIC_SPECS,
+                    "projects": projects,
+                },
+            )
+            return
+
+        if method == "GET" and path == "/api/cad/preview.stl":
+            if not CAD_PREVIEW_STL_PATH.exists():
+                await _send_json(send, 404, {"error": "No CAD preview yet."})
+                return
+            await _send_bytes(send, 200, CAD_PREVIEW_STL_PATH.read_bytes(), "application/octet-stream")
+            return
+
+        if method == "POST" and path == "/api/cad/preview":
+            raw = await _read_body(receive)
+            payload = json.loads(raw.decode("utf-8") or "{}")
+            cfg = load_config()
+            features = payload.get("features") or []
+            quality = str(payload.get("quality", "draft"))
+            project_name = str(payload.get("name", "CADPreview"))
+            spools = payload.get("spool_colors") or cfg.get("u1_custom_spools")
+
+            def _do_cad_preview() -> dict[str, Any]:
+                info = build_cad_model(
+                    features,
+                    project_name=project_name,
+                    quality=quality,
+                    spool_colors=spools,
+                )
+                model = info["model"]
+                # Guardar STL de previsualización y borrar el .3mf temporal para no llenar creaciones
+                p0 = model.pieces[0]
+                write_binary_stl(p0.triangles, CAD_PREVIEW_STL_PATH)
+                try:
+                    pathlib.Path(model.source_path).unlink(missing_ok=True)
+                except Exception:
+                    pass
+                return {
+                    "ok": True,
+                    "preview_url": f"/api/cad/preview.stl?t={int(time.time() * 1000)}",
+                    "exact_size_mm": info["exact_size_mm"],
+                    "volume_cm3": info["volume_cm3"],
+                    "triangle_count": info["triangle_count"],
+                    "voxel_mm": info["voxel_mm"],
+                }
+
+            result = await asyncio.to_thread(_do_cad_preview)
+            await _send_json(send, 200, result)
+            return
+
+        if method == "POST" and path == "/api/cad/build":
+            raw = await _read_body(receive)
+            payload = json.loads(raw.decode("utf-8") or "{}")
+            cfg = load_config()
+            lang = _resolve_lang(payload.get("lang"), query_params, cfg)
+            printer_id = str(payload.get("printer_id") or cfg.get("default_printer", "polaroid"))
+            features = payload.get("features") or []
+            quality = str(payload.get("quality", "normal"))
+            project_name = str(payload.get("name", "MyCADPart"))
+            spools = payload.get("spool_colors") or cfg.get("u1_custom_spools")
+
+            def _do_cad_build() -> dict[str, Any]:
+                with STATE.lock:
+                    info = build_cad_model(
+                        features,
+                        project_name=project_name,
+                        quality=quality,
+                        spool_colors=spools,
+                    )
+                    model = info["model"]
+                    STATE.model = model
+                    summary = _serialize_model_summary(
+                        model, "piece_1", printer_id, 100.0, 0, 0, copies=1, lang=lang
+                    )
+                    summary["cad_volume_cm3"] = info["volume_cm3"]
+                    summary["cad_exact_size_mm"] = info["exact_size_mm"]
+                    return summary
+
+            result = await asyncio.to_thread(_do_cad_build)
+            await _send_json(send, 200, result)
+            return
+
+        if method == "POST" and path == "/api/cad/projects/save":
+            raw = await _read_body(receive)
+            payload = json.loads(raw.decode("utf-8") or "{}")
+            doc = await asyncio.to_thread(
+                save_cad_project,
+                str(payload.get("name", "MyCADPart")),
+                payload.get("features") or [],
+            )
+            projects = await asyncio.to_thread(list_cad_projects)
+            await _send_json(send, 200, {"ok": True, "project": doc, "projects": projects})
+            return
+
+        if method == "POST" and path == "/api/cad/projects/load":
+            raw = await _read_body(receive)
+            payload = json.loads(raw.decode("utf-8") or "{}")
+            doc = await asyncio.to_thread(load_cad_project, str(payload.get("id", "")))
+            await _send_json(send, 200, {"ok": True, "project": doc})
+            return
+
+        if method == "POST" and path == "/api/cad/projects/delete":
+            raw = await _read_body(receive)
+            payload = json.loads(raw.decode("utf-8") or "{}")
+            await asyncio.to_thread(delete_cad_project, str(payload.get("id", "")))
+            projects = await asyncio.to_thread(list_cad_projects)
+            await _send_json(send, 200, {"ok": True, "projects": projects})
             return
 
         await _send_json(send, 404, {"error": f"Ruta no encontrada: {path}"})
