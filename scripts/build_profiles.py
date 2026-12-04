@@ -199,6 +199,16 @@ def _build_polaroid_profiles() -> None:
                 "is_custom_defined": "1",
                 "from": "User",
                 "compatible_printers": ["Polaroid PlaySmart 0.4 nozzle"],
+                "cool_plate_temp": ["55"],
+                "cool_plate_temp_initial_layer": ["55"],
+                "eng_plate_temp": ["55"],
+                "eng_plate_temp_initial_layer": ["55"],
+                "hot_plate_temp": ["55"],
+                "hot_plate_temp_initial_layer": ["55"],
+                "textured_plate_temp": ["55"],
+                "textured_plate_temp_initial_layer": ["55"],
+                "supertack_plate_temp": ["55"],
+                "supertack_plate_temp_initial_layer": ["55"],
             },
         ),
     }
@@ -302,6 +312,27 @@ def _build_snapmaker_u1_profiles() -> None:
         )
         if not u1_filament.get("filament_density") or u1_filament.get("filament_density") == ["0"]:
             u1_filament["filament_density"] = ["1.24"]
+
+    # Garantizar temperaturas de cama reales para PLA en Snapmaker U1 (60°C en todos los platos)
+    # y boquilla 220/215°C para evitar caidas a Cool Plate 35°C en OrcaSlicer CLI
+    for plate_key in (
+        "cool_plate_temp",
+        "cool_plate_temp_initial_layer",
+        "eng_plate_temp",
+        "eng_plate_temp_initial_layer",
+        "hot_plate_temp",
+        "hot_plate_temp_initial_layer",
+        "textured_plate_temp",
+        "textured_plate_temp_initial_layer",
+        "textured_cool_plate_temp",
+        "textured_cool_plate_temp_initial_layer",
+        "supertack_plate_temp",
+        "supertack_plate_temp_initial_layer",
+    ):
+        u1_filament[plate_key] = ["60"]
+    u1_filament["nozzle_temperature_initial_layer"] = ["220"]
+    u1_filament["nozzle_temperature"] = ["215"]
+    u1_filament["temperature_vitrification"] = ["60"]
 
     (PROFILES_DIR / "snapmaker_u1_machine.json").write_text(
         json.dumps(u1_machine, indent=2, ensure_ascii=False), encoding="utf-8"

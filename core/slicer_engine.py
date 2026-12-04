@@ -308,6 +308,7 @@ def _build_kid_process_json(
 ) -> pathlib.Path:
     proc = json.loads(base_process_path.read_text(encoding="utf-8"))
     proc["skirt_loops"] = "0"
+    proc["curr_bed_type"] = "Textured PEI Plate"
 
     if supports == "tree":
         proc["enable_support"] = "1"

@@ -34,10 +34,10 @@
     "80"
   ],
   "cool_plate_temp": [
-    "35"
+    "60"
   ],
   "cool_plate_temp_initial_layer": [
-    "35"
+    "60"
   ],
   "default_filament_colour": [
     ""
@@ -55,10 +55,10 @@
     "0"
   ],
   "eng_plate_temp": [
-    "45"
+    "60"
   ],
   "eng_plate_temp_initial_layer": [
-    "45"
+    "60"
   ],
   "fan_cooling_layer_time": [
     "60"
@@ -212,10 +212,10 @@
     "0"
   ],
   "hot_plate_temp": [
-    "45"
+    "60"
   ],
   "hot_plate_temp_initial_layer": [
-    "45"
+    "60"
   ],
   "idle_temperature": [
     "0"
@@ -229,10 +229,10 @@
   ],
   "name": "PLA Modificado",
   "nozzle_temperature": [
-    "200"
+    "215"
   ],
   "nozzle_temperature_initial_layer": [
-    "200"
+    "220"
   ],
   "nozzle_temperature_range_high": [
     "240"
@@ -268,28 +268,28 @@
     "10"
   ],
   "supertack_plate_temp": [
-    "35"
+    "60"
   ],
   "supertack_plate_temp_initial_layer": [
-    "35"
+    "60"
   ],
   "support_material_interface_fan_speed": [
     "-1"
   ],
   "temperature_vitrification": [
-    "100"
+    "60"
   ],
   "textured_cool_plate_temp": [
-    "40"
+    "60"
   ],
   "textured_cool_plate_temp_initial_layer": [
-    "40"
+    "60"
   ],
   "textured_plate_temp": [
-    "45"
+    "60"
   ],
   "textured_plate_temp_initial_layer": [
-    "45"
+    "60"
   ],
   "version": "2.4.0.20",
   "type": "filament",
