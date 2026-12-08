@@ -48,6 +48,31 @@ const ICONS = {
     <path d="M4 19h16v-8h-7c-1.7 0-3-1.3-3-3V4" fill="#dbeafe" stroke="#2563eb" stroke-width="1.7" stroke-linejoin="round"/>
     <path d="M9.5 4.2c-3 0-5.3 2.3-5.3 5.3" fill="none" stroke="#2563eb" stroke-width="2.4" stroke-linecap="round"/>
   `,
+  chamfer: `
+    <path d="M4 19h16V5h-9L4 12v7z" fill="#dbeafe" stroke="#1e293b" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M4 12L11 5" stroke="#2563eb" stroke-width="2.6" stroke-linecap="round"/>
+  `,
+  press_pull: `
+    <rect x="4" y="9" width="11" height="11" rx="1.6" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.6"/>
+    <path d="M13 11l6-6M15 5h4v4" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  `,
+  move: `
+    <path d="M12 3v18M3 12h18" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M9.5 5.5L12 3l2.5 2.5M9.5 18.5L12 21l2.5-2.5M5.5 9.5L3 12l2.5 2.5M18.5 9.5L21 12l-2.5 2.5" fill="none" stroke="#1d4ed8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  `,
+  scale: `
+    <rect x="4" y="11" width="8" height="8" rx="1.3" fill="#bfdbfe" stroke="#1d4ed8" stroke-width="1.5"/>
+    <rect x="4" y="4" width="16" height="15" rx="1.8" fill="none" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="3 2"/>
+    <path d="M12 11l7-6M15.5 5H19v3.5" fill="none" stroke="#f97316" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  `,
+  split_body: `
+    <path d="M4 9l8-4 8 4v9l-8 4-8-4V9z" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+    <path d="M3 14.5l18-5" stroke="#e11d48" stroke-width="2.2" stroke-dasharray="3 2" stroke-linecap="round"/>
+  `,
+  torus: `
+    <ellipse cx="12" cy="12.5" rx="9" ry="5.5" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.7"/>
+    <ellipse cx="12" cy="12.5" rx="4" ry="2.2" fill="#fff" stroke="#1d4ed8" stroke-width="1.5"/>
+  `,
   combine: `
     <rect x="3" y="8" width="11" height="11" rx="1.8" fill="#bfdbfe" stroke="#1d4ed8" stroke-width="1.6"/>
     <rect x="10" y="5" width="11" height="11" rx="1.8" fill="#fecdd3" fill-opacity="0.8" stroke="#e11d48" stroke-width="1.6"/>
@@ -216,6 +241,52 @@ const ICONS = {
   cut_tile: `<path d="M4 15l8 4 8-4v-5l-8 4-8-4v5z" fill="#fecdd3" stroke="#e11d48" stroke-width="1.6"/><path d="M12 3v9M9 9l3 3 3-3" fill="none" stroke="#dc2626" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`,
   trash: `<path d="M5 7h14M9 7V4.5h6V7M7 7l1 13h8l1-13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`,
   copy: `<rect x="8" y="8" width="11" height="12" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-8A1.5 1.5 0 0 0 5 5.5v9A1.5 1.5 0 0 0 6.5 16H8" fill="none" stroke="currentColor" stroke-width="1.7"/>`,
+
+  // ---- FUSION 360 VIEWPORT VISUAL STYLES, X-RAY, APPEARANCE & NAVIGATION ----
+  vs_shaded_edges: `
+    <path d="M12 3.2L20 7.4v9.2L12 20.8 4 16.6V7.4L12 3.2z" fill="#cbd5e1" stroke="#0f172a" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M12 3.2L20 7.4 12 11.6 4 7.4 12 3.2z" fill="#e2e8f0" stroke="#0f172a" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M12 11.6v9.2" stroke="#0f172a" stroke-width="1.7"/>
+  `,
+  vs_shaded: `
+    <path d="M12 3.2L20 7.4v9.2L12 20.8 4 16.6V7.4L12 3.2z" fill="#94a3b8"/>
+    <path d="M12 3.2L20 7.4 12 11.6 4 7.4 12 3.2z" fill="#e2e8f0"/>
+    <path d="M12 11.6L20 7.4v9.2L12 20.8v-9.2z" fill="#64748b"/>
+  `,
+  vs_xray: `
+    <path d="M12 3.2L20 7.4v9.2L12 20.8 4 16.6V7.4L12 3.2z" fill="#bae6fd" fill-opacity="0.45" stroke="#0284c7" stroke-width="1.7" stroke-linejoin="round"/>
+    <path d="M12 3.2v9M4 16.6l8-4.4 8 4.4" fill="none" stroke="#0369a1" stroke-width="1.4" stroke-dasharray="2.2 1.8"/>
+    <path d="M4 7.4l8 4.2 8-4.2M12 11.6v9.2" fill="none" stroke="#0284c7" stroke-width="1.6"/>
+  `,
+  vs_hidden: `
+    <path d="M12 3.2L20 7.4v9.2L12 20.8 4 16.6V7.4L12 3.2z" fill="#cbd5e1" stroke="#1e293b" stroke-width="1.7" stroke-linejoin="round"/>
+    <path d="M4 7.4l8 4.2 8-4.2M12 11.6v9.2" fill="none" stroke="#1e293b" stroke-width="1.6"/>
+    <path d="M12 3.2v9M4 16.6l8-4.4 8 4.4" fill="none" stroke="#475569" stroke-width="1.4" stroke-dasharray="2 2"/>
+  `,
+  vs_wireframe: `
+    <path d="M12 3.2L20 7.4v9.2L12 20.8 4 16.6V7.4L12 3.2z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+    <path d="M4 7.4l8 4.2 8-4.2M12 11.6v9.2M12 3.2v9M4 16.6l8-4.4 8 4.4" fill="none" stroke="currentColor" stroke-width="1.35"/>
+  `,
+  appearance: `
+    <circle cx="12" cy="12" r="8.5" fill="url(#f360-steel)" stroke="currentColor" stroke-width="1.6"/>
+    <defs><linearGradient id="f360-steel" x1="4" y1="4" x2="20" y2="20" gradientUnits="userSpaceOnUse"><stop stop-color="#f8fafc"/><stop offset="0.5" stop-color="#94a3b8"/><stop offset="1" stop-color="#334155"/></linearGradient></defs>
+    <path d="M8.5 8.5a4.5 4.5 0 0 1 5.5-.6" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/>
+  `,
+  environment: `
+    <circle cx="12" cy="12" r="4.2" fill="#fbbf24" stroke="#d97706" stroke-width="1.5"/>
+    <path d="M12 3v2.4M12 18.6V21M3 12h2.4M18.6 12H21M5.6 5.6l1.7 1.7M16.7 16.7l1.7 1.7M18.4 5.6l-1.7 1.7M7.3 16.7l-1.7 1.7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+  `,
+  grid_cad: `
+    <rect x="3.5" y="3.5" width="17" height="17" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
+    <path d="M9.2 3.5v17M14.8 3.5v17M3.5 9.2h17M3.5 14.8h17" stroke="currentColor" stroke-width="1.3"/>
+  `,
+  ortho_cam: `
+    <rect x="4" y="6" width="11" height="11" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/>
+    <path d="M9 6l5-3h6v11l-5 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+  `,
+  home_view: `
+    <path d="M4 11.2L12 4l8 7.2V20h-5.2v-5.2H9.2V20H4v-8.8z" fill="currentColor"/>
+  `,
 };
 
 export function cadIcon(name, size = 19) {

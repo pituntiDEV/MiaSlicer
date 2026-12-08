@@ -12,6 +12,7 @@ MiaCAD 3D — Motor CAD Paramétrico CSG en Python + NumPy puro (estilo Fusion 3
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 import pathlib
@@ -149,10 +150,40 @@ def _euler_inv_matrix(rx_deg: float, ry_deg: float, rz_deg: float) -> np.ndarray
     return (rz @ ry @ rx).T.astype(np.float32)
 
 
-def _sdf_box_xy_fillet(
-    lx: np.ndarray, ly: np.ndarray, lz: np.ndarray, w: float, d: float, h: float, fillet: float = 0.0
+def _combine_extrude_sdf(
+    d_2d: np.ndarray, d_z: np.ndarray, edge_fillet: float = 0.0, chamfer: float = 0.0
 ) -> np.ndarray:
-    """Caja exacta W×D×H centrada en (0,0,0) con redondeo vertical en esquinas XY (sin voladizos)."""
+    """Combina perfil 2D (d_2d) y semialtura (d_z) con Empalme Redondeado 3D (edge_fillet) y/o Chaflán 45° (chamfer)."""
+    ef = max(0.0, float(edge_fillet or 0.0))
+    ch = max(0.0, float(chamfer or 0.0))
+    if ef > 0.05:
+        qx = d_2d + np.float32(ef)
+        qz = d_z + np.float32(ef)
+        d_ext = (
+            np.hypot(np.maximum(qx, 0.0), np.maximum(qz, 0.0))
+            + np.minimum(np.maximum(qx, qz), 0.0)
+            - np.float32(ef)
+        )
+    else:
+        d_ext = np.hypot(np.maximum(d_2d, 0.0), np.maximum(d_z, 0.0)) + np.minimum(np.maximum(d_2d, d_z), 0.0)
+    if ch > 0.05:
+        d_cham = (d_2d + d_z + np.float32(ch)) * np.float32(0.70710678)
+        d_ext = np.maximum(d_ext, d_cham)
+    return d_ext
+
+
+def _sdf_box_xy_fillet(
+    lx: np.ndarray,
+    ly: np.ndarray,
+    lz: np.ndarray,
+    w: float,
+    d: float,
+    h: float,
+    fillet: float = 0.0,
+    edge_fillet: float = 0.0,
+    chamfer: float = 0.0,
+) -> np.ndarray:
+    """Caja exacta W×D×H centrada en (0,0,0) con redondeo vertical XY + empalme/chaflán 3D en bordes."""
     hx = max(0.2, w * 0.5)
     hy = max(0.2, d * 0.5)
     hz = max(0.2, h * 0.5)
@@ -162,40 +193,109 @@ def _sdf_box_xy_fillet(
     qy = np.abs(ly) - (hy - r)
     d_xy = np.hypot(np.maximum(qx, 0.0), np.maximum(qy, 0.0)) + np.minimum(np.maximum(qx, qy), 0.0) - r
     d_z = np.abs(lz) - hz
-    return np.hypot(np.maximum(d_xy, 0.0), np.maximum(d_z, 0.0)) + np.minimum(np.maximum(d_xy, d_z), 0.0)
+    ef = min(float(edge_fillet or 0.0), hz * 0.45, hx * 0.45, hy * 0.45)
+    ch = min(float(chamfer or 0.0), hz * 0.45, hx * 0.45, hy * 0.45)
+    return _combine_extrude_sdf(d_xy, d_z, ef, ch)
 
 
-def _sdf_cylinder(lx: np.ndarray, ly: np.ndarray, lz: np.ndarray, radius: float, h: float) -> np.ndarray:
-    d_r = np.hypot(lx, ly) - max(0.2, radius)
-    d_z = np.abs(lz) - max(0.2, h * 0.5)
-    return np.hypot(np.maximum(d_r, 0.0), np.maximum(d_z, 0.0)) + np.minimum(np.maximum(d_r, d_z), 0.0)
+def _sdf_cylinder(
+    lx: np.ndarray,
+    ly: np.ndarray,
+    lz: np.ndarray,
+    radius: float,
+    h: float,
+    edge_fillet: float = 0.0,
+    chamfer: float = 0.0,
+) -> np.ndarray:
+    rad = max(0.2, radius)
+    hz = max(0.2, h * 0.5)
+    d_r = np.hypot(lx, ly) - rad
+    d_z = np.abs(lz) - hz
+    ef = min(float(edge_fillet or 0.0), hz * 0.45, rad * 0.45)
+    ch = min(float(chamfer or 0.0), hz * 0.45, rad * 0.45)
+    return _combine_extrude_sdf(d_r, d_z, ef, ch)
+
+
+def _sdf_regular_polygon_2d(
+    lu: np.ndarray,
+    lv: np.ndarray,
+    apothem: float,
+    sides: int = 6,
+) -> np.ndarray:
+    """SDF euclidiano 100% exacto de un polígono regular de N lados (sin distorsión en esquinas ni chaflanes)."""
+    n = max(3, min(12, int(sides)))
+    ap = max(0.2, float(apothem))
+    rad = ap / max(0.2, math.cos(math.pi / n))
+    pts = [
+        (rad * math.cos((k + 0.5) * (2.0 * math.pi / n)), rad * math.sin((k + 0.5) * (2.0 * math.pi / n)))
+        for k in range(n)
+    ]
+    min_d2 = np.full_like(lu, 1e18, dtype=np.float32)
+    inside = np.ones(lu.shape, dtype=bool)
+    for k in range(n):
+        ax, ay = pts[k]
+        bx, by = pts[(k + 1) % n]
+        ex, ey = bx - ax, by - ay
+        wx, wy = lu - ax, lv - ay
+        l2 = ex * ex + ey * ey + 1e-12
+        t = np.clip((wx * ex + wy * ey) / l2, 0.0, 1.0)
+        dx = wx - ex * t
+        dy = wy - ey * t
+        min_d2 = np.minimum(min_d2, dx * dx + dy * dy)
+        # Polígono CCW convexo: dentro si está a la izquierda de todas las aristas
+        inside &= (ex * wy - ey * wx) >= 0.0
+    return np.where(inside, np.float32(-1.0), np.float32(1.0)) * np.sqrt(np.maximum(min_d2, np.float32(0.0)))
 
 
 def _sdf_regular_prism(
-    lx: np.ndarray, ly: np.ndarray, lz: np.ndarray, across_flats: float, h: float, sides: int = 6
+    lx: np.ndarray,
+    ly: np.ndarray,
+    lz: np.ndarray,
+    across_flats: float,
+    h: float,
+    sides: int = 6,
+    edge_fillet: float = 0.0,
+    chamfer: float = 0.0,
 ) -> np.ndarray:
     """Prisma poligonal regular exacto (ej. hexágono para tuercas con ancho entre caras `across_flats`)."""
     n = max(3, min(12, int(sides)))
     apothem = max(0.2, across_flats * 0.5)
-    d_xy = np.full_like(lx, -1e9)
-    for k in range(n):
-        ang = k * (2.0 * math.pi / n)
-        proj = lx * math.cos(ang) + ly * math.sin(ang) - apothem
-        d_xy = np.maximum(d_xy, proj)
-    d_z = np.abs(lz) - max(0.2, h * 0.5)
-    return np.hypot(np.maximum(d_xy, 0.0), np.maximum(d_z, 0.0)) + np.minimum(np.maximum(d_xy, d_z), 0.0)
+    hz = max(0.2, h * 0.5)
+    d_xy = _sdf_regular_polygon_2d(lx, ly, apothem, n)
+    d_z = np.abs(lz) - hz
+    ef = min(float(edge_fillet or 0.0), hz * 0.45, apothem * 0.45)
+    ch = min(float(chamfer or 0.0), hz * 0.45, apothem * 0.45)
+    return _combine_extrude_sdf(d_xy, d_z, ef, ch)
 
 
 def _sdf_tube(
-    lx: np.ndarray, ly: np.ndarray, lz: np.ndarray, outer_d: float, inner_d: float, h: float
+    lx: np.ndarray,
+    ly: np.ndarray,
+    lz: np.ndarray,
+    outer_d: float,
+    inner_d: float,
+    h: float,
+    edge_fillet: float = 0.0,
+    chamfer: float = 0.0,
 ) -> np.ndarray:
     ro = max(0.5, outer_d * 0.5)
     ri = max(0.1, min(ro - 0.3, inner_d * 0.5))
     r_mid = 0.5 * (ro + ri)
     half_wall = 0.5 * (ro - ri)
+    hz = max(0.2, h * 0.5)
     d_r = np.abs(np.hypot(lx, ly) - r_mid) - half_wall
-    d_z = np.abs(lz) - max(0.2, h * 0.5)
-    return np.hypot(np.maximum(d_r, 0.0), np.maximum(d_z, 0.0)) + np.minimum(np.maximum(d_r, d_z), 0.0)
+    d_z = np.abs(lz) - hz
+    ef = min(float(edge_fillet or 0.0), hz * 0.42, half_wall * 0.45)
+    ch = min(float(chamfer or 0.0), hz * 0.42, half_wall * 0.45)
+    return _combine_extrude_sdf(d_r, d_z, ef, ch)
+
+
+def _sdf_torus(lx: np.ndarray, ly: np.ndarray, lz: np.ndarray, major_d: float, tube_d: float) -> np.ndarray:
+    """Toroide / anillo circular exacto centrado en (0,0,0) sobre el plano XY."""
+    r_tube = max(0.4, tube_d * 0.5)
+    r_maj = max(r_tube + 0.3, (major_d - tube_d) * 0.5)
+    q_x = np.hypot(lx, ly) - r_maj
+    return np.hypot(q_x, lz) - r_tube
 
 
 def _sdf_cone(
@@ -356,11 +456,7 @@ def _sdf_2d_entity(ent: dict[str, Any], u: np.ndarray, v: np.ndarray) -> np.ndar
     if kind == "polygon":
         sides = max(3, min(12, int(ent.get("sides", 6) or 6)))
         apothem = max(0.3, float(ent.get("diam", 20.0)) * 0.5)
-        d = np.full_like(lu, -1e9, dtype=np.float32)
-        for k in range(sides):
-            a = k * (2.0 * math.pi / sides)
-            d = np.maximum(d, lu * math.cos(a) + lv * math.sin(a) - apothem)
-        return d
+        return _sdf_regular_polygon_2d(lu, lv, apothem, sides)
 
     if kind == "polyline":
         pts = [(float(p[0]), float(p[1])) for p in (ent.get("points") or []) if len(p) >= 2]
@@ -487,9 +583,10 @@ def _eval_sketch_feature_3d_sdf(
     # --- REVOLVE (360° o parcial alrededor del eje Z usando u = radio >= 0, v = altura) ---
     if mode == "revolve":
         r = np.hypot(lx, ly)
+        u_query = -r if (umax <= 0.2 and umin < -0.5) else r
         # Mapear lz centrado en 0 -> v en [vmin..vmax]
         v_coord = lz + vc
-        d_rev = _eval_sketch_2d_sdf(entities, r, v_coord, offset_mm)
+        d_rev = _eval_sketch_2d_sdf(entities, u_query, v_coord, offset_mm)
         rev_deg = max(15.0, min(360.0, float(feat.get("revolve_deg", 360.0) or 360.0)))
         if rev_deg < 359.5:
             rev_rad = math.radians(rev_deg)
@@ -539,18 +636,15 @@ def _eval_sketch_feature_3d_sdf(
         d_cavity = np.maximum(d_in_2d, d_in_bot)
         return np.maximum(d_outer, -d_cavity)
 
-    # --- EXTRUDE (Estándar + Taper Angle + Chamfer 45° opcional) ---
+    # --- EXTRUDE (Estándar + Taper Angle + Edge Fillet circular + Chamfer 45°) ---
     taper_deg = max(-35.0, min(35.0, float(feat.get("taper_deg", 0.0) or 0.0)))
-    chamfer = max(0.0, min(h * 0.4, float(feat.get("chamfer_mm", 0.0) or 0.0)))
+    chamfer = max(0.0, min(h * 0.42, float(feat.get("chamfer_mm", 0.0) or 0.0)))
+    edge_fillet = max(0.0, min(h * 0.42, float(feat.get("edge_fillet_mm", 0.0) or 0.0)))
     d_2d = _eval_sketch_2d_sdf(entities, u_c, v_c, offset_mm)
     if abs(taper_deg) > 0.1:
         taper_shift = w_from_bot * math.tan(math.radians(taper_deg))
         d_2d = d_2d - np.float32(taper_shift)
-    d_ext = np.hypot(np.maximum(d_2d, 0.0), np.maximum(d_w, 0.0)) + np.minimum(np.maximum(d_2d, d_w), 0.0)
-    if chamfer > 0.05:
-        d_cham = (d_2d + d_w + np.float32(chamfer)) * np.float32(0.70710678)
-        d_ext = np.maximum(d_ext, d_cham)
-    return d_ext
+    return _combine_extrude_sdf(d_2d, d_w, edge_fillet, chamfer)
 
 
 def _sdf_text_3d(
@@ -631,6 +725,11 @@ def _feature_dims_and_bounds(feat: dict[str, Any]) -> tuple[float, float, float,
     elif ft == "sphere":
         diam = max(2.0, float(feat.get("diam", 24.0)))
         w = d = h = diam
+    elif ft == "torus":
+        md = max(4.0, float(feat.get("major_diam", 30.0)))
+        td = max(1.5, min(md * 0.48, float(feat.get("tube_diam", 8.0))))
+        w = d = md
+        h = td
     elif ft == "screw_hole":
         spec = METRIC_SPECS.get(str(feat.get("metric", "M4")), METRIC_SPECS["M4"])
         md = max(spec["head_d"], spec["nut_af"]) + 1.0
@@ -724,31 +823,48 @@ def _eval_feature_sdf(
     else:
         lx, ly, lz = dx, dy, dz
 
+    ef = max(0.0, float(feat.get("edge_fillet_mm", 0.0) or 0.0))
+    ch = max(0.0, float(feat.get("chamfer_mm", 0.0) or 0.0))
     ft = str(feat.get("type", "box")).lower()
     if ft == "box":
-        return _sdf_box_xy_fillet(lx, ly, lz, w, d, h, float(feat.get("fillet", 0.0)))
-    if ft == "cylinder":
+        d_out = _sdf_box_xy_fillet(lx, ly, lz, w, d, h, float(feat.get("fillet", 0.0)), ef, ch)
+    elif ft == "cylinder":
         sides = int(feat.get("sides", 0) or 0)
         if sides >= 3:
-            return _sdf_regular_prism(lx, ly, lz, w, h, sides=sides)
-        return _sdf_cylinder(lx, ly, lz, w * 0.5, h)
-    if ft == "tube":
-        return _sdf_tube(lx, ly, lz, float(feat.get("outer_diam", 26.0)), float(feat.get("inner_diam", 16.0)), h)
-    if ft == "cone":
-        return _sdf_cone(lx, ly, lz, float(feat.get("bottom_diam", 24.0)), float(feat.get("top_diam", 10.0)), h)
-    if ft == "sphere":
-        return np.sqrt(lx * lx + ly * ly + lz * lz) - (w * 0.5)
-    if ft == "wedge":
-        return _sdf_wedge(lx, ly, lz, w, d, h)
-    if ft == "screw_hole":
-        return _sdf_screw_hole(lx, ly, lz, str(feat.get("metric", "M4")), h, str(feat.get("head_type", "through")))
-    if ft == "text":
-        return _sdf_text_3d(lx, ly, lz, str(feat.get("text", "CAD")), w, d, h)
-    if ft == "sketch":
-        return _sdf_polygon_2d_extrude(lx, ly, lz, feat.get("points") or [], h)
-    if ft == "sketch_feature":
-        return _eval_sketch_feature_3d_sdf(feat, lx, ly, lz)
-    return _sdf_box_xy_fillet(lx, ly, lz, w, d, h, 0.0)
+            d_out = _sdf_regular_prism(lx, ly, lz, w, h, sides=sides, edge_fillet=ef, chamfer=ch)
+        else:
+            d_out = _sdf_cylinder(lx, ly, lz, w * 0.5, h, edge_fillet=ef, chamfer=ch)
+    elif ft == "tube":
+        d_out = _sdf_tube(
+            lx, ly, lz, float(feat.get("outer_diam", 26.0)), float(feat.get("inner_diam", 16.0)), h, ef, ch
+        )
+    elif ft == "cone":
+        d_out = _sdf_cone(lx, ly, lz, float(feat.get("bottom_diam", 24.0)), float(feat.get("top_diam", 10.0)), h)
+    elif ft == "sphere":
+        d_out = np.sqrt(lx * lx + ly * ly + lz * lz) - (w * 0.5)
+    elif ft == "torus":
+        d_out = _sdf_torus(lx, ly, lz, float(feat.get("major_diam", 30.0)), float(feat.get("tube_diam", 8.0)))
+    elif ft == "wedge":
+        d_out = _sdf_wedge(lx, ly, lz, w, d, h)
+    elif ft == "screw_hole":
+        d_out = _sdf_screw_hole(lx, ly, lz, str(feat.get("metric", "M4")), h, str(feat.get("head_type", "through")))
+    elif ft == "text":
+        d_out = _sdf_text_3d(lx, ly, lz, str(feat.get("text", "CAD")), w, d, h)
+    elif ft == "sketch":
+        d_out = _sdf_polygon_2d_extrude(lx, ly, lz, feat.get("points") or [], h)
+    elif ft == "sketch_feature":
+        d_out = _eval_sketch_feature_3d_sdf(feat, lx, ly, lz)
+    else:
+        d_out = _sdf_box_xy_fillet(lx, ly, lz, w, d, h, 0.0)
+
+    # Vaciado universal (Shell) sobre CUALQUIER primitiva 3D (caja, cilindro, cono, esfera, cuña!)
+    shell_wall = float(feat.get("shell_wall_mm", 0.0) or 0.0)
+    if shell_wall > 0.3 and ft != "sketch_feature":
+        floor_t = max(0.8, min(h * 0.6, float(feat.get("shell_floor_mm", shell_wall) or shell_wall)))
+        d_cav = np.maximum(d_out + np.float32(shell_wall), -(lz + np.float32(h * 0.5 - floor_t)))
+        d_out = np.maximum(d_out, -d_cav)
+
+    return d_out
 
 
 # =============================================================================
@@ -862,6 +978,7 @@ def build_cad_model(
     project_name: str = "MyCADPart",
     quality: str = "normal",
     spool_colors: list[str] | None = None,
+    preview_only: bool = False,
 ) -> dict[str, Any]:
     """
     Compila el árbol paramétrico de características CAD (JOIN / CUT / INTERSECT) en una malla
@@ -896,8 +1013,8 @@ def build_cad_model(
 
     span = np.maximum(bmax - bmin, 2.0)
     max_span = float(span.max())
-    # Resolución adaptativa rápida y exacta: 'draft' (~68), 'normal' (~92), 'fine' (~120) celdas
-    target_cells = {"draft": 68, "normal": 92, "fine": 120}.get(str(quality).lower(), 92)
+    # Resolución adaptativa rápida y exacta: 'draft' (~68), 'normal' (~96), 'fine' (~132) celdas
+    target_cells = {"draft": 68, "normal": 96, "fine": 132}.get(str(quality).lower(), 96)
     step = max(0.28, min(1.8, max_span / target_cells))
 
     # Margen de 2 celdas alrededor para garantizar isosuperficie cerrada 100% dentro de la grilla
@@ -979,6 +1096,17 @@ def build_cad_model(
     mx_f = tris.max(axis=(0, 1))
     size_mm = [round(float(mx_f[i] - mn_f[i]), 2) for i in range(3)]
 
+    if preview_only:
+        return {
+            "model": None,
+            "triangles": tris,
+            "color_ids": cids,
+            "volume_cm3": volume_cm3,
+            "exact_size_mm": size_mm,
+            "voxel_mm": round(step, 3),
+            "triangle_count": int(len(tris)),
+        }
+
     thumb = _render_3d_preview_thumb(tris, cids, used_pal)
     clean_name = re.sub(r"[^A-Za-z0-9 _-]", "", project_name or "MiaCAD").strip()[:28] or "MiaCAD"
     model = _save_adv(
@@ -995,6 +1123,89 @@ def build_cad_model(
         "volume_cm3": volume_cm3,
         "exact_size_mm": size_mm,
         "voxel_mm": round(step, 3),
+        "triangle_count": int(len(tris)),
+    }
+
+
+def build_cad_model_from_exact_mesh(
+    exact_mesh: dict[str, Any],
+    *,
+    project_name: str = "MyCADPart",
+    spool_colors: list[str] | None = None,
+) -> dict[str, Any]:
+    """
+    Construye un LoadedModel (.3mf multicolor) directamente desde la malla poligonal CSG
+    100% exacta calculada en MiaCAD (caras planas nítidas, cortes limpios y cero escalonado voxel).
+    """
+    tri_b64 = exact_mesh.get("triangles_b64")
+    cid_b64 = exact_mesh.get("color_ids_b64")
+    if not tri_b64 or not cid_b64:
+        raise ValueError("Malla poligonal CAD vacía.")
+
+    tri_bytes = base64.b64decode(tri_b64)
+    cid_bytes = base64.b64decode(cid_b64)
+    if len(tri_bytes) % 36 != 0:
+        raise ValueError("Datos de triángulos CAD inválidos.")
+
+    tris = np.frombuffer(tri_bytes, dtype="<f4").reshape(-1, 3, 3).copy()
+    cids = np.frombuffer(cid_bytes, dtype=np.uint8).copy()
+    if len(tris) != len(cids) or len(tris) < 4:
+        raise ValueError("La malla CAD no contiene suficientes triángulos válidos.")
+
+    # Filtrar triángulos no finitos o degenerados (área ~ 0)
+    finite_mask = np.isfinite(tris).all(axis=(1, 2))
+    e1 = tris[:, 1, :] - tris[:, 0, :]
+    e2 = tris[:, 2, :] - tris[:, 0, :]
+    cross = np.cross(e1.astype(np.float64), e2.astype(np.float64))
+    area2_sq = np.einsum("ij,ij->i", cross, cross)
+    valid = finite_mask & (area2_sq > 1e-10)
+    tris = tris[valid]
+    cids = np.clip(cids[valid], 1, 4).astype(np.uint8)
+    if len(tris) < 4:
+        raise ValueError("Los cortes eliminaron todo el sólido. Ajusta las posiciones o tamaños.")
+
+    # Verificar orientación exterior positiva mediante volumen firmado
+    t64 = tris.astype(np.float64)
+    vol6 = float(np.sum(np.einsum("ij,ij->i", t64[:, 0, :], np.cross(t64[:, 1, :], t64[:, 2, :]))))
+    if vol6 < -1e-4:
+        tris = tris[:, [0, 2, 1], :].copy()
+        vol6 = -vol6
+    volume_cm3 = round(abs(vol6) / 6000.0, 2)
+
+    # Paleta multicolor (carretes U1 o predeterminados)
+    palette: list[str] = []
+    if spool_colors and len(spool_colors) >= 1:
+        palette = [_normalize_hex_color(c) for c in spool_colors[:4]]
+    while len(palette) < 4:
+        palette.append(["#4EA8DE", "#FF5D8F", "#2EC4B6", "#FFB703"][len(palette)])
+
+    used = sorted({int(x) for x in np.unique(cids)})
+    used_pal = [palette[u - 1] for u in used]
+    remap = np.ones(5, dtype=np.uint8)
+    for new_i, old_u in enumerate(used, start=1):
+        remap[old_u] = new_i
+    cids = remap[cids]
+
+    mn_f = tris.min(axis=(0, 1))
+    mx_f = tris.max(axis=(0, 1))
+    size_mm = [round(float(mx_f[i] - mn_f[i]), 2) for i in range(3)]
+
+    thumb = _render_3d_preview_thumb(tris, cids, used_pal)
+    clean_name = re.sub(r"[^A-Za-z0-9 _-]", "", project_name or "MiaCAD").strip()[:28] or "MiaCAD"
+    model = _save_adv(
+        f"CAD_{clean_name}",
+        f"CAD · {clean_name}",
+        tris,
+        cids,
+        used_pal,
+        thumb,
+        creator_kind="pro_cad",
+    )
+    return {
+        "model": model,
+        "volume_cm3": volume_cm3,
+        "exact_size_mm": size_mm,
+        "voxel_mm": 0.0,
         "triangle_count": int(len(tris)),
     }
 

@@ -23,6 +23,7 @@ PASO 2: Ejecuta el instalador (solo la primera vez)
    - Crea un entorno local (.venv) e instala las 4 librerias:
        uvicorn, httpx, numpy, pillow
    - Instala OrcaSlicer (el motor que prepara los juguetes 3D)
+   - Descarga SolidCraft Web (motor CAD 3D B-Rep offline, ~98 MB una sola vez)
    - Crea el acceso directo "MiaSlicer" en el Escritorio
 
    (Si Windows muestra una ventana de permiso al instalar Python

@@ -32,10 +32,24 @@ from core.cad_engine import (
     CAD_TEMPLATES,
     METRIC_SPECS,
     build_cad_model,
+    build_cad_model_from_exact_mesh,
     delete_cad_project,
     list_cad_projects,
     load_cad_project,
     save_cad_project,
+)
+from core.solidcraft_host import (
+    SOLIDCRAFT_PROJECTS_DIR,
+    SOLIDCRAFT_WEB_DIR,
+    decode_base64_payload,
+    delete_solidcraft_project,
+    get_solidcraft_status,
+    list_solidcraft_projects,
+    load_solidcraft_export_bytes,
+    load_solidcraft_mesh_bodies,
+    load_solidcraft_project,
+    save_solidcraft_project,
+    start_solidcraft_install,
 )
 from core.advanced_slicer import (
     analyze_model_orientation,
@@ -102,7 +116,7 @@ CONFIG_PATH = ROOT_DIR / "config.json"
 UPLOADS_DIR = WORKSPACE_DIR / "uploads"
 PREVIEW_STL_PATH = WORKSPACE_DIR / "preview.stl"
 CAD_PREVIEW_STL_PATH = WORKSPACE_DIR / "cad_preview.stl"
-APP_VERSION = "2.10"
+APP_VERSION = "2.12"
 
 
 def _compute_backend_fingerprint() -> str:
@@ -153,10 +167,17 @@ MIME_MAP = {
     ".js": "application/javascript; charset=utf-8",
     ".mjs": "application/javascript; charset=utf-8",
     ".json": "application/json; charset=utf-8",
+    ".webmanifest": "application/manifest+json; charset=utf-8",
+    ".wasm": "application/wasm",
+    ".ttf": "font/ttf",
+    ".otf": "font/otf",
+    ".woff2": "font/woff2",
+    ".txt": "text/plain; charset=utf-8",
     ".png": "image/png",
     ".svg": "image/svg+xml",
     ".ico": "image/x-icon",
     ".stl": "application/octet-stream",
+    ".3mf": "model/3mf",
 }
 
 
@@ -407,6 +428,39 @@ def _serve_file_bytes(file_path: pathlib.Path) -> tuple[bytes, str]:
     return file_path.read_bytes(), ctype
 
 
+async def _send_file_stream(
+    send,
+    file_path: pathlib.Path,
+    extra_headers: list[tuple[bytes, bytes]] | None = None,
+    *,
+    head_only: bool = False,
+    chunk_size: int = 1024 * 1024,
+) -> None:
+    ext = file_path.suffix.lower()
+    ctype = MIME_MAP.get(ext) or mimetypes.guess_type(str(file_path))[0] or "application/octet-stream"
+    size = file_path.stat().st_size
+    headers = [
+        (b"content-type", ctype.encode("ascii")),
+        (b"content-length", str(size).encode("ascii")),
+    ]
+    if extra_headers:
+        headers.extend(extra_headers)
+    await send({"type": "http.response.start", "status": 200, "headers": headers})
+    if head_only:
+        await send({"type": "http.response.body", "body": b"", "more_body": False})
+        return
+    with file_path.open("rb") as fh:
+        while True:
+            chunk = fh.read(chunk_size)
+            if not chunk:
+                await send({"type": "http.response.body", "body": b"", "more_body": False})
+                break
+            more = fh.tell() < size
+            await send({"type": "http.response.body", "body": chunk, "more_body": more})
+            if not more:
+                break
+
+
 async def asgi_app(scope: dict[str, Any], receive, send) -> None:
     if scope["type"] == "lifespan":
         while True:
@@ -419,6 +473,7 @@ async def asgi_app(scope: dict[str, Any], receive, send) -> None:
                 CREATIONS_DIR.mkdir(parents=True, exist_ok=True)
                 TOY_BOX_THUMBS_DIR.mkdir(parents=True, exist_ok=True)
                 READY_DIR.mkdir(parents=True, exist_ok=True)
+                SOLIDCRAFT_PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
                 await send({"type": "lifespan.startup.complete"})
             elif msg["type"] == "lifespan.shutdown":
                 await send({"type": "lifespan.shutdown.complete"})
@@ -468,6 +523,47 @@ async def asgi_app(scope: dict[str, Any], receive, send) -> None:
                 return
             data, ctype = _serve_file_bytes(target)
             await _send_bytes(send, 200, data, ctype, [(b"cache-control", b"no-cache")])
+            return
+
+        # ---- SolidCraft WebAssembly CAD local mount (/solidcraft/*) ----
+        if method in ("GET", "HEAD") and path == "/solidcraft":
+            qs_raw = scope.get("query_string", b"").decode("utf-8", errors="ignore")
+            loc = "/solidcraft/" + (f"?{qs_raw}" if qs_raw else "")
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 302,
+                    "headers": [(b"location", loc.encode("ascii"))],
+                }
+            )
+            await send({"type": "http.response.body", "body": b""})
+            return
+
+        if method in ("GET", "HEAD") and path.startswith("/solidcraft/"):
+            rel = path[len("/solidcraft/") :] or "index.html"
+            sc_root = SOLIDCRAFT_WEB_DIR.resolve()
+            target = (SOLIDCRAFT_WEB_DIR / rel).resolve()
+            if not str(target).startswith(str(sc_root)) or not target.is_file():
+                await _send_json(send, 404, {"error": "SolidCraft asset not found"})
+                return
+            name_low = target.name.lower()
+            ext_low = target.suffix.lower()
+            is_immutable = (
+                ext_low in (".wasm", ".ttf", ".otf", ".woff2", ".png", ".svg")
+                or (name_low.startswith("solidcraft-web-") and ext_low == ".js")
+                or (name_low.startswith("loading-") and ext_low == ".css")
+            )
+            cache_hdr = (
+                b"public, max-age=31536000, immutable"
+                if is_immutable
+                else b"no-cache"
+            )
+            await _send_file_stream(
+                send,
+                target,
+                [(b"cache-control", cache_hdr)],
+                head_only=(method == "HEAD"),
+            )
             return
 
         if method == "GET" and path.startswith("/api/thumb/"):
@@ -1362,15 +1458,9 @@ async def asgi_app(scope: dict[str, Any], receive, send) -> None:
                     project_name=project_name,
                     quality=quality,
                     spool_colors=spools,
+                    preview_only=True,
                 )
-                model = info["model"]
-                # Guardar STL de previsualización y borrar el .3mf temporal para no llenar creaciones
-                p0 = model.pieces[0]
-                write_binary_stl(p0.triangles, CAD_PREVIEW_STL_PATH)
-                try:
-                    pathlib.Path(model.source_path).unlink(missing_ok=True)
-                except Exception:
-                    pass
+                write_binary_stl(info["triangles"], CAD_PREVIEW_STL_PATH, info.get("color_ids"))
                 return {
                     "ok": True,
                     "preview_url": f"/api/cad/preview.stl?t={int(time.time() * 1000)}",
@@ -1391,18 +1481,26 @@ async def asgi_app(scope: dict[str, Any], receive, send) -> None:
             lang = _resolve_lang(payload.get("lang"), query_params, cfg)
             printer_id = str(payload.get("printer_id") or cfg.get("default_printer", "polaroid"))
             features = payload.get("features") or []
+            exact_mesh = payload.get("exact_mesh")
             quality = str(payload.get("quality", "normal"))
             project_name = str(payload.get("name", "MyCADPart"))
             spools = payload.get("spool_colors") or cfg.get("u1_custom_spools")
 
             def _do_cad_build() -> dict[str, Any]:
                 with STATE.lock:
-                    info = build_cad_model(
-                        features,
-                        project_name=project_name,
-                        quality=quality,
-                        spool_colors=spools,
-                    )
+                    if isinstance(exact_mesh, dict) and exact_mesh.get("triangles_b64"):
+                        info = build_cad_model_from_exact_mesh(
+                            exact_mesh,
+                            project_name=project_name,
+                            spool_colors=spools,
+                        )
+                    else:
+                        info = build_cad_model(
+                            features,
+                            project_name=project_name,
+                            quality=quality,
+                            spool_colors=spools,
+                        )
                     model = info["model"]
                     STATE.model = model
                     summary = _serialize_model_summary(
@@ -1441,6 +1539,119 @@ async def asgi_app(scope: dict[str, Any], receive, send) -> None:
             await asyncio.to_thread(delete_cad_project, str(payload.get("id", "")))
             projects = await asyncio.to_thread(list_cad_projects)
             await _send_json(send, 200, {"ok": True, "projects": projects})
+            return
+
+        # ---- API SolidCraft CAD B-Rep (WebAssembly integrado + proyectos locales + puente 3D) ----
+        if method == "GET" and path == "/api/solidcraft/status":
+            status_info = await asyncio.to_thread(get_solidcraft_status)
+            await _send_json(send, 200, status_info)
+            return
+
+        if method == "POST" and path == "/api/solidcraft/install":
+            raw = await _read_body(receive)
+            payload = json.loads(raw.decode("utf-8") or "{}")
+            force = bool(payload.get("force", False))
+            status_info = await asyncio.to_thread(start_solidcraft_install, force)
+            await _send_json(send, 200, status_info)
+            return
+
+        if method == "GET" and path == "/api/solidcraft/projects":
+            projects = await asyncio.to_thread(list_solidcraft_projects)
+            await _send_json(send, 200, {"ok": True, "projects": projects})
+            return
+
+        if method == "POST" and path == "/api/solidcraft/projects/save":
+            raw = await _read_body(receive)
+            payload = json.loads(raw.decode("utf-8") or "{}")
+            meta = await asyncio.to_thread(
+                save_solidcraft_project,
+                str(payload.get("name", "SolidCraftPart")),
+                str(payload.get("text", "")),
+                feature_count=int(payload.get("feature_count") or 0),
+                body_count=int(payload.get("body_count") or 0),
+            )
+            projects = await asyncio.to_thread(list_solidcraft_projects)
+            await _send_json(send, 200, {"ok": True, "project": meta, "projects": projects})
+            return
+
+        if method == "POST" and path == "/api/solidcraft/projects/load":
+            raw = await _read_body(receive)
+            payload = json.loads(raw.decode("utf-8") or "{}")
+            doc = await asyncio.to_thread(load_solidcraft_project, str(payload.get("id", "")))
+            await _send_json(send, 200, {"ok": True, "project": doc})
+            return
+
+        if method == "POST" and path == "/api/solidcraft/projects/delete":
+            raw = await _read_body(receive)
+            payload = json.loads(raw.decode("utf-8") or "{}")
+            await asyncio.to_thread(delete_solidcraft_project, str(payload.get("id", "")))
+            projects = await asyncio.to_thread(list_solidcraft_projects)
+            await _send_json(send, 200, {"ok": True, "projects": projects})
+            return
+
+        if method == "POST" and path == "/api/solidcraft/send-to-slicer":
+            raw = await _read_body(receive)
+            cfg = load_config()
+            ctype_raw = headers.get("content-type", "")
+            ctype = ctype_raw.lower()
+
+            if "multipart/form-data" in ctype:
+                filename, file_bytes, fields = _parse_multipart_single_file(ctype_raw, raw)
+                lang = _resolve_lang(fields.get("lang"), query_params, cfg)
+                printer_id = fields.get("printer_id") or cfg.get("default_printer", "polaroid")
+                project_name = str(fields.get("name") or pathlib.Path(filename).stem or "SolidCraftPart")
+                ext = pathlib.Path(filename).suffix.lower() or ".3mf"
+
+                def _do_sc_file() -> dict[str, Any]:
+                    with STATE.lock:
+                        model = load_solidcraft_export_bytes(
+                            file_bytes,
+                            project_name=project_name,
+                            ext=ext,
+                            lang=lang,
+                        )
+                        STATE.model = model
+                        return _serialize_model_summary(
+                            model, "piece_1", printer_id, 100.0, 0, 0, copies=1, lang=lang
+                        )
+
+                result = await asyncio.to_thread(_do_sc_file)
+                await _send_json(send, 200, result)
+                return
+
+            payload = json.loads(raw.decode("utf-8") or "{}")
+            lang = _resolve_lang(payload.get("lang"), query_params, cfg)
+            printer_id = str(payload.get("printer_id") or cfg.get("default_printer", "polaroid"))
+            project_name = str(payload.get("name") or "SolidCraftPart")
+            spools = payload.get("spool_colors") or cfg.get("u1_custom_spools")
+
+            def _do_sc_json() -> dict[str, Any]:
+                with STATE.lock:
+                    if payload.get("data_b64"):
+                        file_bytes = decode_base64_payload(str(payload["data_b64"]))
+                        ext = str(payload.get("format") or "3mf")
+                        model = load_solidcraft_export_bytes(
+                            file_bytes,
+                            project_name=project_name,
+                            ext=ext,
+                            lang=lang,
+                        )
+                    elif isinstance(payload.get("mesh_bodies"), list):
+                        model = load_solidcraft_mesh_bodies(
+                            payload["mesh_bodies"],
+                            project_name=project_name,
+                            spool_colors=spools,
+                            lang=lang,
+                        )
+                    else:
+                        raise ValueError("No se recibieron datos de malla 3D desde SolidCraft.")
+                    STATE.model = model
+                    return _serialize_model_summary(
+                        model, "piece_1", printer_id, 100.0, 0, 0, copies=1, lang=lang
+                    )
+
+            result = await asyncio.to_thread(_do_sc_json)
+            await _send_json(send, 200, result)
             return
 
         await _send_json(send, 404, {"error": f"Ruta no encontrada: {path}"})

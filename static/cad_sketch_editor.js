@@ -10,7 +10,7 @@
  */
 
 import * as THREE from "./vendor/three.module.min.js";
-import { cadIcon } from "./cad_icons.js?v=17";
+import { cadIcon } from "./cad_icons.js?v=22";
 import {
   addArc,
   addCircle,
@@ -44,7 +44,7 @@ import {
   sampleSplinePoints,
   solveSketchGraph,
   trimLineAtCursor,
-} from "./cad_sketch_solver.js?v=17";
+} from "./cad_sketch_solver.js?v=22";
 
 const CONSTRAINT_META = {
   coincident: { ico: "✕", es: "Coincidente", en: "Coincident" },
@@ -261,16 +261,19 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
     canvas.width = w;
     canvas.height = h;
 
+    wrapEl.dataset.env = sk.backdrop3D?.environment || "photobooth";
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xf4f8fe);
+    scene.background = null;
     const camera = new THREE.PerspectiveCamera(36, w / h, 0.5, 2500);
-    const renderer = new THREE.WebGLRenderer({ canvas: canvas3dEl, antialias: true });
+    const renderer = new THREE.WebGLRenderer({ canvas: canvas3dEl, antialias: true, alpha: true });
+    renderer.setClearColor(0x000000, 0);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(w, h, false);
 
-    scene.add(new THREE.HemisphereLight(0xffffff, 0xcad6ec, 1.05));
-    const dl1 = new THREE.DirectionalLight(0xffffff, 0.92); dl1.position.set(120, 200, 140); scene.add(dl1);
-    const dl2 = new THREE.DirectionalLight(0xeef4ff, 0.45); dl2.position.set(-120, 80, -100); scene.add(dl2);
+    scene.add(new THREE.HemisphereLight(0xf8fafc, 0x64748b, 1.05));
+    const dl1 = new THREE.DirectionalLight(0xfffdf8, 1.10); dl1.position.set(130, 210, 145); scene.add(dl1);
+    const dl2 = new THREE.DirectionalLight(0xe0f2fe, 0.56); dl2.position.set(-140, 95, -90); scene.add(dl2);
+    const dl3 = new THREE.DirectionalLight(0xffffff, 0.44); dl3.position.set(-40, 140, -170); scene.add(dl3);
 
     const bodiesGroup = new THREE.Group();
     scene.add(bodiesGroup);
@@ -1360,6 +1363,19 @@ export function createFusionSketchEditor({ getLang, onFinish, onCancel }) {
     if (t === "mirror") {
       const hit = hitTestGeometry(raw.u, raw.v, "any");
       if (!hit) return;
+      // Si ya hay múltiples entidades seleccionadas con Ctrl+Clic y el usuario toca una línea de espejo, reflejar TODAS!
+      if (!sk.pickFirst && sk.multiSel.length > 1 && hit.kind === "line") {
+        const targets = sk.multiSel.filter((m) => !(m.kind === "line" && m.id === hit.id) && m.kind !== "point");
+        if (targets.length) {
+          pushUndo();
+          let anyOk = false;
+          for (const it of targets) { if (mirrorGeometry(sk.graph, it, hit.id)) anyOk = true; }
+          if (anyOk) { recompute(); renderSidePanel(); }
+          else sk.undoStack.pop();
+          drawCanvas();
+          return;
+        }
+      }
       if (!sk.pickFirst) {
         if (hit.kind === "point") return;
         sk.pickFirst = hit;

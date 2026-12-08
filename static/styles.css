@@ -6114,6 +6114,12 @@ body.cad-fs-active .toast {
   border-color: #60a5fa;
 }
 
+.f360-sel-actions button.is-multi-on {
+  background: #059669;
+  border-color: #34d399;
+  color: #ffffff;
+}
+
 .f360-sel-actions .f360-sel-x {
   background: transparent;
   border-color: transparent;
@@ -6166,8 +6172,158 @@ body.cad-fs-active .toast {
 }
 
 .f360-tl-tile.op-sketch {
-  border-left: 4px solid #3b82f6 !important;
+  border-bottom: 3px solid #3b82f6 !important;
   background: #eff6ff;
+}
+
+.f360-tl-tile {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 2px;
+  min-width: 64px;
+  max-width: 96px;
+  height: 42px;
+  padding: 3px 5px 2px 6px;
+  border-radius: 8px;
+  border: 1.5px solid #cbd5e1;
+  border-bottom: 3px solid #64748b;
+  background: #ffffff;
+  color: #1e293b;
+  cursor: pointer;
+  flex-shrink: 0;
+  user-select: none;
+  transition: transform 0.1s ease, border-color 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
+}
+
+.f360-tl-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+  min-height: 18px;
+}
+
+.f360-tl-del-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  margin-left: auto;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: rgba(244, 63, 94, 0.08);
+  color: #e11d48;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.1s ease;
+}
+
+.f360-tl-del-btn:hover {
+  background: #ffe4e6;
+  border-color: #f43f5e;
+  color: #be123c;
+  transform: scale(1.08);
+}
+
+.f360-tl-tile:hover {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+  transform: translateY(-1px);
+}
+
+.f360-tl-tile.active {
+  background: #e0f2fe;
+  border-color: #0284c7;
+  box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.22);
+}
+
+.f360-tl-tile.op-cut {
+  border-bottom-color: #e11d48;
+  background: #fff1f2;
+}
+
+.f360-tl-tile.op-cut.active {
+  background: #ffe4e6;
+  border-color: #e11d48;
+  box-shadow: 0 0 0 2px rgba(225, 29, 72, 0.2);
+}
+
+.f360-tl-tile.op-intersect {
+  border-bottom-color: #d97706;
+}
+
+.f360-tl-tile.is-hidden {
+  opacity: 0.48;
+  border-style: dashed;
+}
+
+.f360-tl-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.f360-tl-lbl {
+  display: block;
+  width: 100%;
+  max-width: 82px;
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1.1;
+  color: #334155;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+
+.f360-tl-mult {
+  display: inline-flex;
+  align-items: center;
+  background: #0284c7;
+  color: #ffffff;
+  font-size: 9px;
+  font-weight: 900;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.f360-tl-tile.op-cut .f360-tl-mult {
+  background: #e11d48;
+}
+
+.f360-tl-hid-dot {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+
+.f360-tl-sel-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: #e2e8f0;
+  border-radius: 9px;
+  padding: 3px 4px;
+}
+
+.f360-tl-mini.is-danger:hover {
+  background: #ffe4e6;
+  border-color: #f43f5e;
+  color: #be123c;
 }
 
 .f360-tl-tile.is-rolled-back {
@@ -6177,14 +6333,65 @@ body.cad-fs-active .toast {
 }
 
 .f360-rollback-bar {
-  display: inline-block;
-  width: 5px;
-  height: 30px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, #f97316, #2563eb);
-  box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.25);
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 42px;
   flex-shrink: 0;
-  margin: 0 2px;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+  margin: 0 -2px;
+  z-index: 4;
+}
+
+.f360-rb-knob {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  transform: rotate(45deg);
+  background: linear-gradient(135deg, #f97316, #ea580c);
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(234, 88, 12, 0.5);
+  margin-bottom: -3px;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.f360-rb-line {
+  width: 4px;
+  height: 29px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #f97316 0%, #2563eb 100%);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18);
+  transition: width 0.12s ease, box-shadow 0.12s ease;
+}
+
+.f360-rollback-bar:hover .f360-rb-knob,
+.f360-timeline-strip.is-scrubbing .f360-rb-knob {
+  transform: rotate(45deg) scale(1.22);
+  box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.35);
+}
+
+.f360-rollback-bar:hover .f360-rb-line,
+.f360-timeline-strip.is-scrubbing .f360-rb-line {
+  width: 5px;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.28);
+}
+
+.f360-tl-tile.is-dragging {
+  opacity: 0.45;
+  transform: scale(0.95);
+}
+
+.f360-tl-tile.is-drop-before {
+  box-shadow: -4px 0 0 0 #2563eb !important;
+}
+
+.f360-tl-tile.is-drop-after {
+  box-shadow: 4px 0 0 0 #2563eb !important;
 }
 
 @media (max-width: 1020px) {
@@ -6397,11 +6604,12 @@ body.cad-fs-active .toast {
 
 .f360-opd-pills {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
 }
 
 .f360-opd-pill {
-  flex: 1;
+  flex: 1 1 56px;
   border: 1.5px solid #cbd5e1;
   background: #f8fafc;
   color: #334155;
@@ -6555,5 +6763,844 @@ body.cad-fs-active .toast {
     height: 320px;
     min-height: 300px;
     flex: none;
+  }
+}
+
+/* =========================================================================
+   AUTODESK FUSION 360 STUDIO VIEWPORT, VISUAL STYLES, X-RAY & VIEWCUBE (v2.11)
+   ========================================================================= */
+#cad-stage-wrap,
+.sk-3d-wrap,
+#cad-stage-wrap[data-env="photobooth"],
+.sk-3d-wrap[data-env="photobooth"] {
+  background: radial-gradient(circle at 50% 38%, #fbfcfe 0%, #e7ecf3 64%, #d4dce8 100%) !important;
+  border-color: #94a3b8;
+}
+
+#cad-stage-wrap[data-env="tranquil_blue"],
+.sk-3d-wrap[data-env="tranquil_blue"] {
+  background: linear-gradient(180deg, #b6cde8 0%, #dbe8f6 52%, #eef4fb 100%) !important;
+  border-color: #7da6d8;
+}
+
+#cad-stage-wrap[data-env="dark_sky"],
+.sk-3d-wrap[data-env="dark_sky"] {
+  background: radial-gradient(circle at 50% 38%, #2b3648 0%, #1c2431 66%, #121822 100%) !important;
+  border-color: #334155;
+}
+
+#cad-stage-wrap[data-env="infinity_pool"],
+.sk-3d-wrap[data-env="infinity_pool"] {
+  background: linear-gradient(180deg, #ffffff 0%, #f4f7fb 100%) !important;
+  border-color: #cbd5e1;
+}
+
+#cad-stage-wrap .cad-stats-pill {
+  top: 10px;
+  left: 10px;
+  bottom: auto;
+  right: auto;
+  background: rgba(15, 23, 42, 0.80);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+}
+
+/* ViewCube estilo Autodesk Fusion 360 (Esquina superior derecha) */
+.f360-viewcube {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  z-index: 12;
+  width: 108px;
+  background: rgba(241, 245, 249, 0.90);
+  backdrop-filter: blur(6px);
+  border: 1.5px solid #94a3b8;
+  border-radius: 10px;
+  padding: 4px;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  user-select: none;
+}
+
+.f360-vc-toprow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+}
+
+.f360-vc-home,
+.f360-vc-proj {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  border-radius: 5px;
+  padding: 2px 5px;
+  font-size: 9.5px;
+  font-weight: 900;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.f360-vc-home:hover,
+.f360-vc-proj:hover {
+  background: #dbeafe;
+  color: #0284c7;
+  border-color: #38bdf8;
+}
+
+.f360-vc-grid {
+  display: grid;
+  grid-template-columns: 22px 1fr 22px;
+  gap: 2px;
+}
+
+.f360-vc-grid button {
+  border: 1px solid #94a3b8;
+  background: linear-gradient(180deg, #f8fafc, #cbd5e1);
+  color: #1e293b;
+  border-radius: 4px;
+  padding: 2px 2px;
+  font-size: 8.5px;
+  font-weight: 900;
+  letter-spacing: 0.2px;
+  cursor: pointer;
+  line-height: 1.25;
+}
+
+.f360-vc-grid button.vc-front {
+  background: linear-gradient(180deg, #ffffff, #dbe3ee);
+  border-color: #64748b;
+  color: #0f172a;
+}
+
+.f360-vc-grid button.vc-corner {
+  background: rgba(226, 232, 240, 0.72);
+  border-color: #cbd5e1;
+  color: #475569;
+  font-size: 9px;
+}
+
+.f360-vc-grid button:hover {
+  background: #0696d7;
+  border-color: #0284c7;
+  color: #fff;
+}
+
+/* Barra Flotante Inferior de Visualización Fusion 360 (Estilos Visuales, Rayos X, Apariencia, Entorno) */
+.f360-display-dock {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  max-width: calc(100% - 16px);
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 7px;
+  background: rgba(248, 250, 252, 0.93);
+  backdrop-filter: blur(8px);
+  border: 1.5px solid #94a3b8;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.20);
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.f360-dock-sep {
+  width: 1px;
+  height: 18px;
+  background: #cbd5e1;
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.f360-dock-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: #334155;
+  border-radius: 7px;
+  padding: 4px 6px;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.f360-dock-btn:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.f360-dock-btn.active {
+  background: #e0f2fe;
+  border-color: #0696d7;
+  color: #0369a1;
+  box-shadow: inset 0 0 0 1px rgba(6, 150, 215, 0.25);
+}
+
+.f360-swatch-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(15, 23, 42, 0.35);
+  display: inline-block;
+  flex-shrink: 0;
+  box-shadow: inset 1px 2px 3px rgba(255, 255, 255, 0.55);
+}
+
+/* Popover de Apariencia Física y Entorno Fusion 360 */
+.f360-dock-pop {
+  position: absolute;
+  bottom: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 16;
+  width: 280px;
+  max-width: calc(100% - 20px);
+  background: rgba(255, 255, 255, 0.97);
+  backdrop-filter: blur(10px);
+  border: 1.5px solid #0696d7;
+  border-radius: 12px;
+  padding: 8px 10px;
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.28);
+}
+
+.f360-dock-pop.hidden {
+  display: none !important;
+}
+
+.f360-dock-pop-title {
+  font-size: 11px;
+  font-weight: 900;
+  color: #0f172a;
+  margin-bottom: 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.f360-swatch-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.f360-env-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.f360-swatch-btn {
+  border: 1.5px solid #e2e8f0;
+  background: #f8fafc;
+  color: #1e293b;
+  border-radius: 8px;
+  padding: 5px 7px;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+}
+
+.f360-swatch-btn:hover {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+}
+
+.f360-swatch-btn.active {
+  background: #e0f2fe;
+  border-color: #0696d7;
+  color: #0369a1;
+}
+
+/* Evitar colisión entre ViewCube (arriba-derecha), Diálogo de Operación y Barra de Selección */
+.f360-op-dialog {
+  top: 98px;
+  max-height: calc(100% - 148px);
+}
+
+.f360-sel-actions {
+  bottom: 48px;
+}
+
+@media (max-width: 768px) {
+  .f360-viewcube {
+    width: 92px;
+    padding: 3px;
+  }
+
+  .f360-dock-btn span:not(.f360-swatch-dot) {
+    display: none;
+  }
+
+  .f360-op-dialog {
+    left: 8px;
+    right: 8px;
+    bottom: 46px;
+    top: auto;
+    width: auto;
+    max-height: 220px;
+  }
+
+  .f360-sel-actions {
+    bottom: 46px;
+  }
+}
+
+/* =========================================================================
+   SOLIDCRAFT B-REP CAD FULLSCREEN HOST & MIASLICER BRIDGE (v2.12)
+   ========================================================================= */
+
+.cad-engine-host {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.cad-engine-host.hidden {
+  display: none !important;
+}
+
+.sc-host-shell {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #22262e;
+  color: #e2e8f0;
+  font-family: inherit;
+}
+
+.sc-host-shell.hidden {
+  display: none !important;
+}
+
+.sc-topbar {
+  height: 42px;
+  min-height: 42px;
+  padding: 0 8px;
+  background: linear-gradient(180deg, #2d323b 0%, #242830 100%);
+  border-bottom: 1px solid #14171d;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  z-index: 20;
+  flex-shrink: 0;
+}
+
+.sc-top-left,
+.sc-top-right {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.sc-top-left {
+  flex: 1 1 auto;
+  overflow: visible;
+}
+
+.sc-mia-btn {
+  border: 1px solid rgba(255, 107, 157, 0.55);
+  background: linear-gradient(135deg, #ff5d8f, #845ef7);
+  color: #ffffff;
+  border-radius: 8px;
+  padding: 5px 9px;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(132, 94, 247, 0.35);
+  transition: transform 0.1s ease, filter 0.12s ease;
+}
+
+.sc-mia-btn:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.sc-top-btn {
+  border: 1px solid #3f4654;
+  background: #333842;
+  color: #e2e8f0;
+  border-radius: 7px;
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.sc-top-btn:hover {
+  background: #3e4552;
+  border-color: #5b6475;
+}
+
+.sc-save-btn {
+  border-color: #2563eb;
+  background: rgba(37, 99, 235, 0.22);
+  color: #bfdbfe;
+}
+
+.sc-save-btn:hover {
+  background: rgba(37, 99, 235, 0.38);
+}
+
+.sc-update-btn {
+  border-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+}
+
+.sc-update-btn:hover {
+  background: rgba(245, 158, 11, 0.35);
+}
+
+.sc-update-btn.hidden {
+  display: none !important;
+}
+
+.sc-engine-switch {
+  display: inline-flex;
+  align-items: center;
+  background: #1b1e24;
+  border: 1px solid #3c4352;
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.sc-engine-pill {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sc-engine-pill.active {
+  background: linear-gradient(135deg, #0ea5e9, #2563eb);
+  color: #ffffff;
+  cursor: default;
+}
+
+.sc-engine-pill:not(.active):hover {
+  color: #f8fafc;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.f360-sc-switch {
+  border: 1.5px solid #0284c7;
+  background: linear-gradient(135deg, #0ea5e9, #2563eb);
+  color: #ffffff;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(14, 165, 233, 0.28);
+}
+
+.f360-sc-switch:hover {
+  filter: brightness(1.08);
+}
+
+.sc-proj-input {
+  width: 122px;
+  flex: 0 1 130px;
+  min-width: 72px;
+  background: #1c2027;
+  border: 1px solid #3f4654;
+  border-radius: 7px;
+  color: #f8fafc;
+  padding: 4px 7px;
+  font-size: 11.5px;
+  font-weight: 700;
+  outline: none;
+}
+
+.sc-proj-input:focus {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.22);
+}
+
+.sc-proj-wrap {
+  position: relative;
+}
+
+.sc-projects-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 320px;
+  max-height: 380px;
+  background: #232730;
+  border: 1px solid #454d5d;
+  border-radius: 12px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  z-index: 90;
+}
+
+.sc-projects-popover.hidden {
+  display: none !important;
+}
+
+.sc-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  background: #2c313c;
+  border-bottom: 1px solid #3c4352;
+  font-size: 12px;
+  color: #f1f5f9;
+}
+
+.sc-pop-close {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.sc-pop-close:hover {
+  color: #ffffff;
+}
+
+.sc-pop-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sc-proj-empty {
+  padding: 14px 10px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #94a3b8;
+  text-align: center;
+}
+
+.sc-proj-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: #2b303a;
+  border: 1px solid #3b4252;
+  border-radius: 8px;
+  padding: 2px;
+}
+
+.sc-proj-row.active {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.sc-proj-open-btn {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: #f8fafc;
+  text-align: left;
+  padding: 6px 8px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sc-proj-open-btn:hover .sc-proj-title {
+  color: #38bdf8;
+}
+
+.sc-proj-title {
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-proj-meta {
+  font-size: 10.5px;
+  color: #94a3b8;
+}
+
+.sc-proj-del-btn {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  padding: 6px 8px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.sc-proj-del-btn:hover {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+}
+
+.sc-pop-foot {
+  padding: 8px;
+  border-top: 1px solid #3c4352;
+  background: #1f232b;
+}
+
+.sc-pop-sample {
+  width: 100%;
+  border: 1px dashed #4b5563;
+  background: #2a303b;
+  color: #cbd5e1;
+  border-radius: 7px;
+  padding: 6px 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sc-pop-sample:hover {
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+.sc-status-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #1c2027;
+  border: 1px solid #3c4352;
+  color: #94a3b8;
+  white-space: nowrap;
+}
+
+.sc-status-pill[data-tone="ready"] {
+  color: #4ade80;
+  border-color: rgba(74, 222, 128, 0.35);
+  background: rgba(22, 163, 74, 0.14);
+}
+
+.sc-status-pill[data-tone="warn"] {
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.4);
+}
+
+.sc-quality-select {
+  background: #1c2027;
+  color: #e2e8f0;
+  border: 1px solid #3f4654;
+  border-radius: 7px;
+  padding: 4px 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sc-send-btn {
+  border: 1px solid #10b981;
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #ffffff;
+  border-radius: 8px;
+  padding: 6px 13px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 2px 10px rgba(16, 185, 129, 0.35);
+  transition: transform 0.1s ease, filter 0.12s ease;
+}
+
+.sc-send-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.sc-send-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.sc-viewport-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  background: #20242c;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+}
+
+.sc-iframe {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
+  background: #20242c;
+}
+
+.sc-iframe-loading {
+  position: absolute;
+  inset: 0;
+  background: rgba(26, 30, 38, 0.92);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  z-index: 15;
+  color: #e2e8f0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.sc-iframe-loading.hidden {
+  display: none !important;
+}
+
+.sc-spinner {
+  width: 38px;
+  height: 38px;
+  border: 4px solid rgba(56, 189, 248, 0.25);
+  border-top-color: #38bdf8;
+  border-radius: 50%;
+  animation: scSpin 0.8s linear infinite;
+}
+
+@keyframes scSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.sc-install-card {
+  margin: auto;
+  max-width: 540px;
+  background: #282d37;
+  border: 1px solid #3f4654;
+  border-radius: 16px;
+  padding: 28px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+}
+
+.sc-install-icon {
+  font-size: 42px;
+}
+
+.sc-install-card h2 {
+  margin: 0;
+  font-size: 20px;
+  color: #f8fafc;
+}
+
+.sc-install-card p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #cbd5e1;
+}
+
+.sc-install-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: 6px;
+}
+
+.sc-install-progress-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sc-install-bar {
+  width: 100%;
+  height: 12px;
+  background: #1b1e24;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid #3f4654;
+}
+
+.sc-install-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #0ea5e9, #10b981);
+  transition: width 0.25s ease;
+}
+
+.sc-install-stage {
+  font-size: 12.5px;
+  color: #93c5fd;
+  font-weight: 700;
+}
+
+.sc-install-err {
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fecaca;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+  width: 100%;
+}
+
+@media (max-width: 1360px) {
+  .sc-status-pill {
+    display: none;
+  }
+}
+
+@media (max-width: 1140px) {
+  .cad-fullscreen-root:has(#sc-fullscreen-host:not(.hidden)) {
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .sc-topbar {
+    height: auto;
+    flex-wrap: wrap;
+    padding: 5px 8px;
   }
 }

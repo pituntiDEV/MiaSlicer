@@ -64,9 +64,28 @@ if (-not $updated) {
 # Actualizar librerias si existe .venv local
 $VenvPy = Join-Path $RootDir ".venv\Scripts\python.exe"
 $ReqFile = Join-Path $RootDir "requirements.txt"
+$PyForTools = $null
 if ((Test-Path $VenvPy) -and (Test-Path $ReqFile)) {
     Write-Host "Verificando librerias Python..." -ForegroundColor Cyan
     & $VenvPy -m pip install -r $ReqFile --disable-pip-version-check --quiet
+    $PyForTools = $VenvPy
+} else {
+    $pyCmd = Get-Command python -ErrorAction SilentlyContinue
+    if ($pyCmd) { $PyForTools = $pyCmd.Source }
+}
+
+# Instalar o actualizar motor CAD B-Rep SolidCraft Web (conserva tus proyectos en workspace/solidcraft_projects/)
+if ($PyForTools -and (Test-Path (Join-Path $RootDir "core\solidcraft_host.py"))) {
+    Write-Host "Verificando motor CAD 3D SolidCraft Web..." -ForegroundColor Cyan
+    Push-Location $RootDir
+    try {
+        & $PyForTools -m core.solidcraft_host --ensure
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[AVISO] No se pudo descargar SolidCraft ahora; podras instalarlo luego desde 'Diseno CAD' en MiaSlicer." -ForegroundColor Yellow
+        }
+    } finally {
+        Pop-Location
+    }
 }
 
 # Cerrar cualquier instancia vieja de MiaSlicer en segundo plano para que cargue la nueva version

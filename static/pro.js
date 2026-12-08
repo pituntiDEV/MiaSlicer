@@ -6,7 +6,8 @@
  *  - Tab 3: Taller y Cámara (Inventario de Carretes + Costo Real, Cámara en Vivo, Alertas Telegram/Web)
  */
 
-import { createCadStudio } from "./cad_studio.js?v=19";
+import { createCadStudio } from "./cad_studio.js?v=37";
+import { createSolidCraftStudio } from "./solidcraft_studio.js?v=37";
 
 const PRO_MAKERS = [
   { id: "colorforge", ico: "🎨", en: "ColorForge 4C", es: "ColorForge 4C" },
@@ -128,6 +129,71 @@ export function createProLabController({
   };
 
   let camTimer = null;
+  let cadEngineMode = (() => {
+    try {
+      const saved = localStorage.getItem("miaslicer_cad_engine");
+      return saved === "classic" ? "classic" : "solidcraft";
+    } catch {
+      return "solidcraft";
+    }
+  })();
+
+  let scHostEl = null;
+  let classicHostEl = null;
+
+  function ensureCadHosts() {
+    if (!cadFullscreenRoot) return;
+    if (!scHostEl || scHostEl.parentElement !== cadFullscreenRoot) {
+      scHostEl = cadFullscreenRoot.querySelector("#sc-fullscreen-host");
+      if (!scHostEl) {
+        scHostEl = document.createElement("div");
+        scHostEl.id = "sc-fullscreen-host";
+        scHostEl.className = "cad-engine-host hidden";
+        cadFullscreenRoot.appendChild(scHostEl);
+      }
+    }
+    if (!classicHostEl || classicHostEl.parentElement !== cadFullscreenRoot) {
+      classicHostEl = cadFullscreenRoot.querySelector("#classic-cad-host");
+      if (!classicHostEl) {
+        classicHostEl = document.createElement("div");
+        classicHostEl.id = "classic-cad-host";
+        classicHostEl.className = "cad-engine-host hidden";
+        cadFullscreenRoot.appendChild(classicHostEl);
+      }
+    }
+  }
+
+  function setCadEngineMode(mode) {
+    cadEngineMode = mode === "classic" ? "classic" : "solidcraft";
+    try {
+      localStorage.setItem("miaslicer_cad_engine", cadEngineMode);
+    } catch {
+      // ignore storage failure
+    }
+  }
+
+  const solidCraftStudio = createSolidCraftStudio({
+    apiJson,
+    getLang,
+    getPrinterId,
+    getSpoolColors,
+    setBusy,
+    showToast,
+    onExitToMia: () => closeCadFullscreen(),
+    onOpenProLab: () => {
+      closeCadFullscreen();
+      open("engineering");
+    },
+    onSwitchToClassic: () => {
+      setCadEngineMode("classic");
+      openCadFullscreen("classic");
+    },
+    onSendToMiaSlicer: async (summary) => {
+      closeCadFullscreen();
+      close();
+      await onModelLoaded(summary);
+    },
+  });
 
   const cadStudio = createCadStudio({
     apiJson,
@@ -141,6 +207,10 @@ export function createProLabController({
       closeCadFullscreen();
       open("engineering");
     },
+    onSwitchToSolidCraft: () => {
+      setCadEngineMode("solidcraft");
+      openCadFullscreen("solidcraft");
+    },
     onSendToMiaSlicer: async (summary) => {
       closeCadFullscreen();
       close();
@@ -148,19 +218,42 @@ export function createProLabController({
     },
   });
 
-  function openCadFullscreen() {
+  function openCadFullscreen(engineOverride = null) {
     close();
     if (!cadFullscreenRoot) return;
+    if (engineOverride === "solidcraft" || engineOverride === "classic") {
+      setCadEngineMode(engineOverride);
+    }
+    ensureCadHosts();
     cadFullscreenRoot.classList.remove("hidden");
     document.body.classList.add("cad-fs-active");
-    cadStudio.mount(cadFullscreenRoot);
+
+    if (cadEngineMode === "classic") {
+      solidCraftStudio.hide();
+      scHostEl.classList.add("hidden");
+      classicHostEl.classList.remove("hidden");
+      cadStudio.mount(classicHostEl);
+    } else {
+      cadStudio.unmount();
+      classicHostEl.classList.add("hidden");
+      classicHostEl.innerHTML = "";
+      scHostEl.classList.remove("hidden");
+      solidCraftStudio.mount(scHostEl);
+    }
   }
 
   function closeCadFullscreen() {
     cadStudio.unmount();
+    solidCraftStudio.hide();
+    if (classicHostEl) {
+      classicHostEl.classList.add("hidden");
+      classicHostEl.innerHTML = "";
+    }
+    if (scHostEl) {
+      scHostEl.classList.add("hidden");
+    }
     if (cadFullscreenRoot) {
       cadFullscreenRoot.classList.add("hidden");
-      cadFullscreenRoot.innerHTML = "";
     }
     document.body.classList.remove("cad-fs-active");
   }
@@ -1443,7 +1536,13 @@ export function createProLabController({
     refreshLanguage: () => {
       if (!modal.classList.contains("hidden")) render();
       if (cadFullscreenRoot && !cadFullscreenRoot.classList.contains("hidden")) {
-        cadStudio.mount(cadFullscreenRoot);
+        if (cadEngineMode === "classic" && classicHostEl) {
+          cadStudio.mount(classicHostEl);
+        } else {
+          solidCraftStudio.refreshLanguage();
+        }
+      } else if (solidCraftStudio.isMounted()) {
+        solidCraftStudio.refreshLanguage();
       }
     },
   };

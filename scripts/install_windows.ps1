@@ -14,7 +14,7 @@ $ConfigPath = Join-Path $RootDir "config.json"
 
 function Write-Step($num, $text) {
     Write-Host ""
-    Write-Host "[$num/5] $text" -ForegroundColor Cyan
+    Write-Host "[$num/6] $text" -ForegroundColor Cyan
 }
 
 function Write-Ok($text) {
@@ -340,9 +340,33 @@ if (-not $CheckOnly -and (Test-Path $ConfigPath)) {
 }
 
 # ------------------------------------------------------------------
-# 5. Crear acceso directo en el Escritorio
+# 5. Verificar o descargar SolidCraft Web (Motor CAD B-Rep offline)
 # ------------------------------------------------------------------
-Write-Step 5 "Creando acceso directo en el Escritorio..."
+Write-Step 5 "Verificando motor CAD 3D SolidCraft (WebAssembly offline)..."
+
+$scPy = if (Test-Path $VenvPy) { $VenvPy } else { $PythonExe }
+if ($scPy) {
+    Push-Location $RootDir
+    try {
+        if ($CheckOnly) {
+            & $scPy -m core.solidcraft_host --check
+        } else {
+            & $scPy -m core.solidcraft_host --ensure
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warn "SolidCraft Web no se pudo descargar ahora (puedes instalarlo luego en 1 clic dentro de 'Diseno CAD')."
+            }
+        }
+    } finally {
+        Pop-Location
+    }
+} else {
+    Write-Warn "Se omitio SolidCraft Web porque falta Python."
+}
+
+# ------------------------------------------------------------------
+# 6. Crear acceso directo en el Escritorio
+# ------------------------------------------------------------------
+Write-Step 6 "Creando acceso directo en el Escritorio..."
 
 if ($CheckOnly) {
     Write-Ok "Modo verificacion: se omitio crear el acceso directo."

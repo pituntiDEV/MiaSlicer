@@ -1236,10 +1236,40 @@ export function offsetGeometry(graph, sel, deltaMm = 3) {
     addConstraint(graph, { type: "diameter", circle: nCir.id, value: Math.round(nr * 20) / 10 });
     return true;
   }
-  // Para líneas: buscar el primer perfil cerrado y desplazar sus aristas hacia afuera/adentro
+  if (sel.kind === "slot") {
+    const s = (graph.slots || []).find((x) => x.id === sel.id);
+    if (!s) return false;
+    const a = getPt(graph, s.p1), b = getPt(graph, s.p2);
+    if (!a || !b) return false;
+    const nr = (Number(s.r) || 3) + d;
+    if (nr < 0.6) return false;
+    const na = addPoint(graph, a.x, a.y), nb = addPoint(graph, b.x, b.y);
+    addSlot(graph, na.id, nb.id, nr, s.construction, "auto");
+    return true;
+  }
+  // Para líneas: buscar el perfil cerrado MÁS CERCANO a la línea clicada!
   const profs = extractClosedProfiles(graph).filter((p) => p.kind === "polyline");
   if (!profs.length) return false;
-  const poly = profs[0].points;
+  let chosenProf = profs[0];
+  if (sel.kind === "line") {
+    const cl = getLine(graph, sel.id);
+    const pa = cl ? getPt(graph, cl.p1) : null, pb = cl ? getPt(graph, cl.p2) : null;
+    if (pa && pb) {
+      const mx = 0.5 * (pa.x + pb.x), my = 0.5 * (pa.y + pb.y);
+      let bestD = 1e9;
+      for (const pr of profs) {
+        const pts = pr.points || [];
+        for (let i = 0; i < pts.length; i++) {
+          const u = pts[i], v = pts[(i + 1) % pts.length];
+          const vx = v[0] - u[0], vy = v[1] - u[1], l2 = vx * vx + vy * vy + 1e-9;
+          const t = Math.max(0, Math.min(1, ((mx - u[0]) * vx + (my - u[1]) * vy) / l2));
+          const dist = Math.hypot(mx - (u[0] + vx * t), my - (u[1] + vy * t));
+          if (dist < bestD) { bestD = dist; chosenProf = pr; }
+        }
+      }
+    }
+  }
+  const poly = chosenProf.points;
   const n = poly.length;
   if (n < 3) return false;
   const offPts = [];

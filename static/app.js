@@ -8,7 +8,7 @@ import {
   formatFolderLabel,
 } from "./i18n.js";
 import { createStudioController } from "./studio.js";
-import { createProLabController } from "./pro.js?v=19";
+import { createProLabController } from "./pro.js?v=37";
 
 // =========================================================================
 // Estado Global de MiaSlicer (Bilingüe EN/ES + Multicolor U1 + Monitor Vivo)
